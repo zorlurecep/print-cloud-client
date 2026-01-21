@@ -1,29 +1,44 @@
-# Node
+# Build outputs
+dist/
+target/
+src-tauri/target/
+
+# Dependencies
 node_modules/
+
+# Environment
+.env
+
+# IDE
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Rust
+**/*.rs.bk
+Cargo.lock
+
+src-tauri/gen*
+release/*
+
+# Logs
+logs
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
 
-# Build output
-dist/
-build/
+# Vite / Frontend
+dist-ssr
+*.local
 
-# Vite
-.vite/
-
-# Tauri / Rust
-src-tauri/target/
-src-tauri/gen/
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Env files
-.env
-.env.local
-.env.*.local
-
-# Logs
-logs/
-*.log
+# Editor directories and files
+!.vscode/extensions.json
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

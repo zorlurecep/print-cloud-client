@@ -1,0 +1,10 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    volumes:
+      - .:/app
+    working_dir: /app/src-tauri
+    # Build and copy artifact to project root's 'release' folder
+    command: /bin/bash -c "cd ../src && npm install && cd ../src-tauri && cargo tauri build && mkdir -p ../release && cp target/release/print-cloud-client ../release/"
