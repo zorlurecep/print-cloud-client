@@ -55,10 +55,14 @@ echo ""
 echo "=== Installing frontend dependencies ==="
 cd src
 npm install
+
+echo ""
+echo "=== Building frontend ==="
+npm run build
 cd ..
 
 echo ""
-echo "=== Building application ==="
+echo "=== Building Tauri application ==="
 cd src-tauri
 cargo tauri build
 
