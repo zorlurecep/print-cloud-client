@@ -17,7 +17,8 @@
         "width": 500,
         "height": 600,
         "resizable": true,
-        "center": true
+        "center": true,
+        "devtools": true
       }
     ],
     "security": {
