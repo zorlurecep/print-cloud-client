@@ -43,5 +43,4 @@ dist-ssr
 *.sln
 *.sw?
 
-src/package-lock.json
 src-tauri/capabilities
