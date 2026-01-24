@@ -4,8 +4,8 @@
   "version": "0.1.0",
   "identifier": "com.printcloud.client",
   "build": {
-    "beforeDevCommand": "npm run dev --prefix ../src -- --port 1420",
-    "beforeBuildCommand": "npm run build --prefix ../src",
+    "beforeDevCommand": "",
+    "beforeBuildCommand": "",
     "devUrl": "http://localhost:1420",
     "frontendDist": "../src/dist"
   },
@@ -17,11 +17,12 @@
         "width": 500,
         "height": 600,
         "resizable": true,
-        "center": true
+        "center": true,
+        "devtools": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://localhost:3000 wss://localhost:3000"
     }
   }
 }

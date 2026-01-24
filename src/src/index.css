@@ -160,3 +160,51 @@ footer {
     color: var(--text-secondary);
     font-size: 0.75rem;
 }
+
+.message-row {
+    display: flex;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+}
+
+.message-row:last-child {
+    margin-bottom: 0;
+}
+
+.message-row .label {
+    color: var(--text-secondary);
+    font-weight: 500;
+    min-width: 50px;
+}
+
+.server-response {
+    color: #60a5fa;
+}
+
+.ws-status {
+    margin-top: 1rem;
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+}
+
+.ws-badge {
+    padding: 0.125rem 0.5rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 500;
+}
+
+.ws-badge.ws-connected {
+    background: rgba(34, 197, 94, 0.2);
+    color: var(--success-color);
+}
+
+.ws-badge.ws-disconnected {
+    background: rgba(148, 163, 184, 0.2);
+    color: var(--text-secondary);
+}
+
+.ws-badge.ws-connecting {
+    background: rgba(251, 191, 36, 0.2);
+    color: #fbbf24;
+}
