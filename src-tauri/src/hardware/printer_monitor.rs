@@ -254,21 +254,22 @@ impl PrinterMonitor {
         use windows::Win32::Graphics::Printing::{
             FindClosePrinterChangeNotification, FindFirstPrinterChangeNotification,
             FindNextPrinterChangeNotification, OpenPrinterW, PRINTER_CHANGE_ADD_PRINTER,
-            PRINTER_CHANGE_DELETE_PRINTER, PRINTER_NOTIFY_OPTIONS,
+            PRINTER_CHANGE_DELETE_PRINTER,
         };
-        use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT, CloseHandle};
+        use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
         use windows::Win32::System::Threading::WaitForSingleObject;
         use windows::core::PCWSTR;
 
         tauri::async_runtime::spawn(async move {
-            // Open handle to local print server
+            // Open handle to local print server (NULL = local server)
             let mut printer_handle = HANDLE::default();
-            let result = unsafe {
-                OpenPrinterW(PCWSTR::null(), &mut printer_handle, None)
-            };
+            let result = unsafe { OpenPrinterW(PCWSTR::null(), &mut printer_handle, None) };
 
             if result.is_err() {
-                warn!("Failed to open printer handle: {:?}. Auto-detection disabled.", result.err());
+                warn!(
+                    "Failed to open printer handle: {:?}. Auto-detection disabled.",
+                    result.err()
+                );
                 return;
             }
 
@@ -282,16 +283,15 @@ impl PrinterMonitor {
                 )
             };
 
-            if change_handle.is_err() {
-                warn!("Failed to register for printer notifications: {:?}", change_handle.err());
-                unsafe { CloseHandle(printer_handle) };
+            // Check if handle is valid
+            if change_handle.is_invalid() || change_handle == INVALID_HANDLE_VALUE {
+                warn!("Failed to register for printer notifications. Auto-detection disabled.");
+                let _ = unsafe { CloseHandle(printer_handle) };
                 return;
             }
 
-            let change_handle = change_handle.unwrap();
             info!("Windows Print Spooler notification registered (event-based, no polling)");
 
-            let backend = NativePrinterBackend::new();
             let mut last_event_time = std::time::Instant::now();
 
             loop {
@@ -305,14 +305,12 @@ impl PrinterMonitor {
                     Err(mpsc::error::TryRecvError::Disconnected) => break,
                 }
 
-                if !*is_running.blocking_lock() {
+                if !*is_running.blocking_read() {
                     break;
                 }
 
                 // Wait for printer change event (with timeout to allow checking stop signal)
-                let wait_result = unsafe {
-                    WaitForSingleObject(change_handle, 1000) // 1 second timeout
-                };
+                let wait_result = unsafe { WaitForSingleObject(change_handle, 1000) };
 
                 if wait_result == WAIT_OBJECT_0 {
                     // Event signaled - printer change detected
@@ -326,27 +324,29 @@ impl PrinterMonitor {
                         )
                     };
 
-                    if next_result.is_ok() {
+                    if next_result.as_bool() {
                         // Debounce
                         let now = std::time::Instant::now();
-                        if now.duration_since(last_event_time) >= Duration::from_millis(debounce_ms) {
+                        if now.duration_since(last_event_time) >= Duration::from_millis(debounce_ms)
+                        {
                             last_event_time = now;
 
                             debug!("Windows printer change detected (flags: 0x{:x})", change_flags);
 
                             // Use blocking task for async operations
                             let app_clone = app.clone();
-                            let backend_clone = NativePrinterBackend::new();
                             let ids_clone = Arc::clone(&last_printer_ids);
                             let printers_clone = Arc::clone(&last_printers);
 
                             tauri::async_runtime::spawn(async move {
+                                let backend = NativePrinterBackend::new();
                                 Self::check_and_emit_changes(
                                     &app_clone,
-                                    &backend_clone,
+                                    &backend,
                                     &ids_clone,
                                     &printers_clone,
-                                ).await;
+                                )
+                                .await;
                             });
                         }
                     }
@@ -356,8 +356,8 @@ impl PrinterMonitor {
 
             // Cleanup
             unsafe {
-                FindClosePrinterChangeNotification(change_handle);
-                CloseHandle(printer_handle);
+                let _ = FindClosePrinterChangeNotification(change_handle);
+                let _ = CloseHandle(printer_handle);
             }
             info!("Printer monitor stopped");
         });
