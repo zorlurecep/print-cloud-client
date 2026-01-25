@@ -31,6 +31,35 @@ impl NativePrinterBackend {
             status: PrinterStatus::Ready, // The printers crate doesn't expose status
         }
     }
+
+    /// Check if a printer is properly installed (not just discovered).
+    ///
+    /// On macOS, printers discovered via Bonjour/AirPrint but not added to the system
+    /// have URIs starting with `dnssd://`. These printers cannot receive print jobs
+    /// until they are properly added via System Preferences.
+    fn is_installed_printer(printer: &Printer) -> bool {
+        let uri = &printer.uri;
+
+        // Discovered but not installed printers on macOS use dnssd:// URIs
+        if uri.starts_with("dnssd://") {
+            debug!(
+                "Filtering out discovered (not installed) printer: {} (uri: {})",
+                printer.name, uri
+            );
+            return false;
+        }
+
+        // Also filter out printers with empty or placeholder URIs
+        if uri.is_empty() || uri == "file:///dev/null" {
+            debug!(
+                "Filtering out printer with invalid URI: {} (uri: {})",
+                printer.name, uri
+            );
+            return false;
+        }
+
+        true
+    }
 }
 
 #[async_trait]
@@ -38,16 +67,23 @@ impl PrinterBackend for NativePrinterBackend {
     async fn list_printers(&self) -> Result<Vec<PrinterInfo>, PrintError> {
         debug!("Listing available printers");
 
-        let printers = printers::get_printers();
+        let all_printers = printers::get_printers();
 
-        if printers.is_empty() {
+        if all_printers.is_empty() {
             info!("No printers found on this device");
             return Ok(Vec::new());
         }
 
-        let printer_list: Vec<PrinterInfo> = printers.iter().map(Self::convert_printer).collect();
+        debug!("Found {} total printer(s), filtering to installed only", all_printers.len());
 
-        info!("Found {} printer(s)", printer_list.len());
+        // Filter to only installed printers (not just discovered)
+        let printer_list: Vec<PrinterInfo> = all_printers
+            .iter()
+            .filter(|p| Self::is_installed_printer(p))
+            .map(Self::convert_printer)
+            .collect();
+
+        info!("Found {} installed printer(s)", printer_list.len());
         for printer in &printer_list {
             debug!(
                 "Printer: {} (system: {}, driver: {:?}, default: {})",
@@ -129,8 +165,10 @@ impl PrinterBackend for NativePrinterBackend {
 
         let printers = printers::get_printers();
 
+        // Find default printer among installed printers only
         let default_printer = printers
             .iter()
+            .filter(|p| Self::is_installed_printer(p))
             .find(|p| p.is_default)
             .map(Self::convert_printer);
 
