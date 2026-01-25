@@ -367,6 +367,15 @@ footer {
     color: var(--error-color);
 }
 
+.detail-value.detail-uri {
+    font-family: monospace;
+    font-size: 0.7rem;
+}
+
+.detail-value.shared-badge {
+    color: var(--primary-color);
+}
+
 .test-print-btn {
     margin-top: 0.5rem;
 }

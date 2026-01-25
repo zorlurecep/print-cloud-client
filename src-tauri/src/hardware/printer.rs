@@ -20,8 +20,21 @@ pub struct PrinterInfo {
     /// Printer driver/model information
     pub driver: Option<String>,
 
+    /// Printer URI (connection endpoint)
+    /// Common schemes:
+    /// - usb:// - USB connected printer
+    /// - ipp:// / ipps:// - Network printer (IPP protocol)
+    /// - socket:// - Network printer (raw socket)
+    /// - lpd:// - Network printer (LPD protocol)
+    /// - smb:// - Windows shared printer
+    /// - dnssd:// - Discovered but not installed (filtered out)
+    pub uri: Option<String>,
+
     /// Whether this is the default printer
     pub is_default: bool,
+
+    /// Whether this printer is shared on the network
+    pub is_shared: bool,
 
     /// Current status of the printer
     pub status: PrinterStatus,

@@ -13,7 +13,9 @@ pub struct PrinterInfoResponse {
     pub id: String,
     pub name: String,
     pub driver: Option<String>,
+    pub uri: Option<String>,
     pub is_default: bool,
+    pub is_shared: bool,
     pub status: String,
 }
 
@@ -23,7 +25,9 @@ impl From<PrinterInfo> for PrinterInfoResponse {
             id: info.id,
             name: info.name,
             driver: info.driver,
+            uri: info.uri,
             is_default: info.is_default,
+            is_shared: info.is_shared,
             status: match info.status {
                 PrinterStatus::Ready => "ready".to_string(),
                 PrinterStatus::Printing => "printing".to_string(),

@@ -6,7 +6,9 @@ interface PrinterInfo {
     id: string;
     name: string;
     driver: string | null;
+    uri: string | null;
     is_default: boolean;
+    is_shared: boolean;
     status: string;
 }
 
@@ -184,11 +186,23 @@ const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange }) => 
                                             <span className="detail-value">{printer.driver || 'Unknown'}</span>
                                         </div>
                                         <div className="detail-row">
+                                            <span className="detail-label">Connection:</span>
+                                            <span className="detail-value detail-uri" title={printer.uri || 'Unknown'}>
+                                                {printer.uri ? printer.uri.split('://')[0] : 'Unknown'}
+                                            </span>
+                                        </div>
+                                        <div className="detail-row">
                                             <span className="detail-label">Status:</span>
                                             <span className={`detail-value status-${printer.status}`}>
                                                 {printer.status}
                                             </span>
                                         </div>
+                                        {printer.is_shared && (
+                                            <div className="detail-row">
+                                                <span className="detail-label">Shared:</span>
+                                                <span className="detail-value shared-badge">Yes</span>
+                                            </div>
+                                        )}
                                     </>
                                 );
                             })()}
