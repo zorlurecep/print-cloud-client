@@ -63,7 +63,7 @@ fn main() {
             connection: Arc::new(WebSocketConnection::new()),
         })
         .invoke_handler(tauri::generate_handler![
-            api::greet,
+            api::general::greet,
             connection::commands::connect,
             connection::commands::send_message,
             connection::commands::disconnect,
