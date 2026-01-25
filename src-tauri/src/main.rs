@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use clap::{Parser, ValueEnum};
 use connection::WebSocketConnection;
-use log::{error, info};
+use log::{debug, error, info, trace};
 use state::AppState;
 use tauri_plugin_log::{Target, TargetKind};
 
@@ -70,6 +70,8 @@ fn main() {
             connection::commands::get_status,
         ])
         .setup(move |_app| {
+            trace!("Trace level logging enabled");
+            debug!("Debug level logging enabled");
             info!("Application starting with log level: {:?}", log_level);
             Ok(())
         })

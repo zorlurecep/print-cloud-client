@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
-use log::{error, info};
+use log::{debug, error, info, trace};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
@@ -35,23 +35,29 @@ impl Default for WebSocketConnection {
 impl Connection for WebSocketConnection {
     async fn connect(&self, url: &str, app: &AppHandle) -> Result<String, String> {
         info!("Attempting to connect to WebSocket: {}", url);
+        trace!("Connection URL: {}", url);
 
         // Check if already connected
         {
+            debug!("Checking existing connection state");
             let sender = self.sender.lock().await;
             if sender.is_some() {
-                info!("WebSocket already connected");
+                debug!("WebSocket already connected, skipping connection");
                 return Ok("Already connected".to_string());
             }
         }
 
+        debug!("Initiating WebSocket handshake");
         let ws_stream = match connect_async(url).await {
-            Ok((stream, _)) => {
+            Ok((stream, response)) => {
                 info!("WebSocket connected successfully");
+                debug!("WebSocket handshake response status: {:?}", response.status());
+                trace!("WebSocket handshake headers: {:?}", response.headers());
                 stream
             }
             Err(e) => {
                 error!("Failed to connect to WebSocket: {}", e);
+                debug!("Connection error details: {:?}", e);
                 return Err(format!("Connection failed: {}", e));
             }
         };
@@ -75,7 +81,8 @@ impl Connection for WebSocketConnection {
             while let Some(msg) = read.next().await {
                 match msg {
                     Ok(Message::Text(text)) => {
-                        info!("Received from server: {}", text);
+                        debug!("Received message from server");
+                        trace!("Message content: {}", text);
                         let _ = app_handle.emit("ws-message", text);
                     }
                     Ok(Message::Close(_)) => {
@@ -116,23 +123,28 @@ impl Connection for WebSocketConnection {
     }
 
     async fn send_message(&self, message: String) -> Result<String, String> {
-        info!("Sending message: {}", message);
+        debug!("Preparing to send message");
+        trace!("Message content: {}", message);
 
         let mut sender_guard = self.sender.lock().await;
 
         if let Some(ref mut sender) = *sender_guard {
+            trace!("Sender acquired, sending message");
             match sender.send(Message::Text(message.clone())).await {
                 Ok(_) => {
                     info!("Message sent successfully");
+                    debug!("Message length: {} bytes", message.len());
                     Ok("Message sent".to_string())
                 }
                 Err(e) => {
                     error!("Failed to send message: {}", e);
+                    debug!("Send error details: {:?}", e);
                     *sender_guard = None;
                     Err(format!("Failed to send: {}", e))
                 }
             }
         } else {
+            debug!("Cannot send message: not connected");
             Err("Not connected".to_string())
         }
     }
