@@ -1,3 +1,8 @@
+//! WebSocket Connection Implementation
+//!
+//! Implements the Connection trait using WebSocket protocol.
+//! Uses tokio-tungstenite for async WebSocket communication.
+
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
 use log::{debug, error, info, trace};

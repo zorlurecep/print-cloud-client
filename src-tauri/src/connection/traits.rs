@@ -1,3 +1,7 @@
+//! Connection Trait Definition
+//!
+//! Defines the interface that all connection implementations must follow.
+
 use async_trait::async_trait;
 use tauri::AppHandle;
 

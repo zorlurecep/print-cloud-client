@@ -1,0 +1,121 @@
+//! Application State
+//!
+//! This module manages the global application state.
+//! State is shared across Tauri commands using `tauri::State`.
+
+mod config;
+
+pub use config::AppConfig;
+
+use std::sync::Arc;
+use tokio::sync::RwLock;
+
+use crate::connection::Connection;
+
+/// Connection status state machine.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConnectionStatus {
+    /// Not connected to the server
+    Disconnected,
+
+    /// Currently attempting to connect
+    Connecting,
+
+    /// Connected and authenticating
+    Authenticating,
+
+    /// Successfully connected and authenticated
+    Connected,
+
+    /// Connection lost, attempting to reconnect
+    Reconnecting { attempt: u32 },
+
+    /// Connection error occurred
+    Error(String),
+}
+
+impl Default for ConnectionStatus {
+    fn default() -> Self {
+        Self::Disconnected
+    }
+}
+
+impl std::fmt::Display for ConnectionStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Disconnected => write!(f, "disconnected"),
+            Self::Connecting => write!(f, "connecting"),
+            Self::Authenticating => write!(f, "authenticating"),
+            Self::Connected => write!(f, "connected"),
+            Self::Reconnecting { attempt } => write!(f, "reconnecting (attempt {})", attempt),
+            Self::Error(msg) => write!(f, "error: {}", msg),
+        }
+    }
+}
+
+/// Global application state.
+///
+/// This struct holds all shared state that needs to be accessed
+/// across different parts of the application.
+pub struct AppState {
+    /// The connection implementation (WebSocket, REST, etc.)
+    pub connection: Arc<dyn Connection>,
+
+    /// Current connection status
+    pub connection_status: RwLock<ConnectionStatus>,
+
+    /// Authentication token (if authenticated)
+    pub auth_token: RwLock<Option<String>>,
+
+    /// Application configuration
+    pub config: RwLock<AppConfig>,
+}
+
+impl AppState {
+    /// Create a new AppState with the given connection and default config.
+    pub fn new(connection: Arc<dyn Connection>) -> Self {
+        Self {
+            connection,
+            connection_status: RwLock::new(ConnectionStatus::default()),
+            auth_token: RwLock::new(None),
+            config: RwLock::new(AppConfig::default()),
+        }
+    }
+
+    /// Create a new AppState with custom configuration.
+    pub fn with_config(connection: Arc<dyn Connection>, config: AppConfig) -> Self {
+        Self {
+            connection,
+            connection_status: RwLock::new(ConnectionStatus::default()),
+            auth_token: RwLock::new(None),
+            config: RwLock::new(config),
+        }
+    }
+
+    /// Update the connection status.
+    pub async fn set_connection_status(&self, status: ConnectionStatus) {
+        let mut current = self.connection_status.write().await;
+        *current = status;
+    }
+
+    /// Get the current connection status.
+    pub async fn get_connection_status(&self) -> ConnectionStatus {
+        self.connection_status.read().await.clone()
+    }
+
+    /// Set the authentication token.
+    pub async fn set_auth_token(&self, token: Option<String>) {
+        let mut current = self.auth_token.write().await;
+        *current = token;
+    }
+
+    /// Get the authentication token.
+    pub async fn get_auth_token(&self) -> Option<String> {
+        self.auth_token.read().await.clone()
+    }
+
+    /// Get the server URL from config.
+    pub async fn get_server_url(&self) -> String {
+        self.config.read().await.server_url.clone()
+    }
+}

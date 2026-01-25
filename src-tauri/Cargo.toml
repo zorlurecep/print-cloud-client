@@ -20,6 +20,7 @@ tokio-tungstenite = { version = "0.21", features = ["native-tls"] }
 futures-util = "0.3"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
+thiserror = "1"
 
 [features]
 default = ["custom-protocol"]
