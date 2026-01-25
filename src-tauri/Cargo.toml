@@ -21,6 +21,7 @@ futures-util = "0.3"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
 thiserror = "1"
+printers = "2"
 
 [features]
 default = ["custom-protocol"]

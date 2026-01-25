@@ -61,6 +61,10 @@ pub fn run(log_level: log::LevelFilter) {
         .invoke_handler(tauri::generate_handler![
             // API commands
             api::general::greet,
+            // Printer commands
+            api::printer::list_printers,
+            api::printer::get_default_printer,
+            api::printer::test_print,
             // Connection commands
             connection::commands::connect,
             connection::commands::disconnect,
@@ -70,7 +74,10 @@ pub fn run(log_level: log::LevelFilter) {
         .setup(move |_app| {
             trace!("Trace level logging enabled");
             debug!("Debug level logging enabled");
-            info!("Print Cloud Client starting with log level: {:?}", log_level);
+            info!(
+                "Print Cloud Client starting with log level: {:?}",
+                log_level
+            );
             Ok(())
         })
         .run(tauri::generate_context!())
