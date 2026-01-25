@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 
 interface PrinterInfo {
     id: string;
@@ -7,6 +8,12 @@ interface PrinterInfo {
     driver: string | null;
     is_default: boolean;
     status: string;
+}
+
+interface PrinterListChangedEvent {
+    printers: PrinterInfo[];
+    added: PrinterInfo[];
+    removed: string[];
 }
 
 interface PrintJobResponse {
@@ -25,6 +32,51 @@ const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange }) => 
     const [isLoading, setIsLoading] = useState<boolean>(false);
     const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
     const [error, setError] = useState<string>('');
+
+    // Initial load and event listener setup
+    useEffect(() => {
+        // Load printers on mount
+        loadPrinters();
+
+        // Listen for printer list changes from the backend monitor
+        const unlistenChanged = listen<PrinterListChangedEvent>('printer-list-changed', (event) => {
+            console.log('Printer list changed:', event.payload);
+            const { printers: newPrinters, added, removed } = event.payload;
+
+            setPrinters(newPrinters);
+
+            // Auto-select default printer if current selection was removed or none selected
+            if (removed.includes(selectedPrinter) || !selectedPrinter) {
+                const defaultPrinter = newPrinters.find(p => p.is_default);
+                setSelectedPrinter(defaultPrinter?.id || newPrinters[0]?.id || '');
+            }
+
+            // Show notification for changes (not on initial load)
+            if (added.length > 0) {
+                console.log('Printers added:', added.map(p => p.name).join(', '));
+            }
+            if (removed.length > 0) {
+                console.log('Printers removed:', removed.join(', '));
+            }
+        });
+
+        // Listen for individual printer added events
+        const unlistenAdded = listen<{ printer: PrinterInfo }>('printer-added', (event) => {
+            console.log('Printer added:', event.payload.printer.name);
+        });
+
+        // Listen for individual printer removed events
+        const unlistenRemoved = listen<string>('printer-removed', (event) => {
+            console.log('Printer removed:', event.payload);
+        });
+
+        // Cleanup listeners on unmount
+        return () => {
+            unlistenChanged.then(fn => fn());
+            unlistenAdded.then(fn => fn());
+            unlistenRemoved.then(fn => fn());
+        };
+    }, [selectedPrinter]);
 
     const loadPrinters = async () => {
         setIsRefreshing(true);
@@ -46,10 +98,6 @@ const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange }) => 
             setIsRefreshing(false);
         }
     };
-
-    useEffect(() => {
-        loadPrinters();
-    }, []);
 
     const handleTestPrint = async () => {
         if (!selectedPrinter) {
@@ -86,14 +134,17 @@ const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange }) => 
         <div className="card">
             <div className="card-header">
                 <h2>Printers</h2>
-                <button
-                    onClick={loadPrinters}
-                    disabled={isRefreshing}
-                    className="refresh-btn"
-                    title="Refresh printer list"
-                >
-                    {isRefreshing ? '...' : 'Refresh'}
-                </button>
+                <div className="header-actions">
+                    <span className="printer-count">{printers.length}</span>
+                    <button
+                        onClick={loadPrinters}
+                        disabled={isRefreshing}
+                        className="refresh-btn"
+                        title="Refresh printer list"
+                    >
+                        {isRefreshing ? '...' : 'Refresh'}
+                    </button>
+                </div>
             </div>
 
             {error && (

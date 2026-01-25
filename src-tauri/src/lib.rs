@@ -19,6 +19,7 @@ use std::sync::Arc;
 use connection::WebSocketConnection;
 use log::{debug, error, info, trace};
 use state::AppState;
+use tauri::Manager;
 use tauri_plugin_log::{Target, TargetKind};
 
 /// Log level configuration for the application.
@@ -71,13 +72,22 @@ pub fn run(log_level: log::LevelFilter) {
             connection::commands::send_message,
             connection::commands::get_status,
         ])
-        .setup(move |_app| {
+        .setup(move |app| {
             trace!("Trace level logging enabled");
             debug!("Debug level logging enabled");
             info!(
                 "Print Cloud Client starting with log level: {:?}",
                 log_level
             );
+
+            // Start the printer monitor
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                // Get state from the app handle inside the async block
+                let state = app_handle.state::<AppState>();
+                state.printer_monitor.start(app_handle.clone()).await;
+            });
+
             Ok(())
         })
         .run(tauri::generate_context!())
