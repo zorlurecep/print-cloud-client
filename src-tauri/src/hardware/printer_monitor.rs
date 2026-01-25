@@ -1,16 +1,17 @@
 //! Printer Monitor Service
 //!
 //! Monitors for printer changes (additions/removals) and emits events.
-//! Uses file system watching on CUPS config directory for Linux/macOS,
-//! providing instant notifications without polling.
+//!
+//! Platform-specific implementations:
+//! - Linux: inotify on CUPS config files (event-based)
+//! - macOS: FSEvents on CUPS config files (event-based)
+//! - Windows: Print Spooler Notification API (event-based)
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use log::{debug, info, warn};
-use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, RwLock};
@@ -52,7 +53,7 @@ impl Default for PrinterMonitorConfig {
 /// Printer monitor service.
 ///
 /// Runs in the background and emits events when the printer list changes.
-/// Uses file system watching for instant notifications.
+/// Uses native OS APIs for event-based notifications (no polling).
 pub struct PrinterMonitor {
     /// Configuration
     config: PrinterMonitorConfig,
@@ -83,30 +84,6 @@ impl PrinterMonitor {
         }
     }
 
-    /// Get the CUPS configuration paths to watch.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn get_watch_paths() -> Vec<&'static str> {
-        vec![
-            "/etc/cups/printers.conf",
-            "/etc/cups/ppd",
-            // macOS also uses these
-            "/private/etc/cups/printers.conf",
-            "/private/etc/cups/ppd",
-        ]
-    }
-
-    #[cfg(target_os = "windows")]
-    fn get_watch_paths() -> Vec<&'static str> {
-        // On Windows, we'd watch the spooler directory, but this is less reliable
-        // For Windows, we might need a different approach (WMI events)
-        vec![]
-    }
-
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    fn get_watch_paths() -> Vec<&'static str> {
-        vec![]
-    }
-
     /// Start the printer monitor.
     ///
     /// This spawns a background task that watches for printer changes.
@@ -121,13 +98,13 @@ impl PrinterMonitor {
             *is_running = true;
         }
 
-        info!("Starting printer monitor (file system watching)");
+        info!("Starting printer monitor");
 
         // Do initial scan
         self.scan_and_emit(&app, true).await;
 
         // Create stop channel
-        let (stop_tx, mut stop_rx) = mpsc::channel::<()>(1);
+        let (stop_tx, stop_rx) = mpsc::channel::<()>(1);
         *self.stop_tx.write().await = Some(stop_tx);
 
         // Clone for the async task
@@ -136,22 +113,45 @@ impl PrinterMonitor {
         let last_printers = Arc::clone(&self.last_printers);
         let is_running = Arc::clone(&self.is_running);
 
-        // Spawn file system watcher task
+        // Start platform-specific watcher
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        self.start_unix_watcher(app, stop_rx, debounce_ms, last_printer_ids, last_printers, is_running);
+
+        #[cfg(target_os = "windows")]
+        self.start_windows_watcher(app, stop_rx, debounce_ms, last_printer_ids, last_printers, is_running);
+
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            warn!("Printer monitoring not supported on this platform. Use manual refresh.");
+        }
+    }
+
+    /// Unix (Linux/macOS) implementation using file system watching.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn start_unix_watcher(
+        &self,
+        app: AppHandle,
+        mut stop_rx: mpsc::Receiver<()>,
+        debounce_ms: u64,
+        last_printer_ids: Arc<RwLock<HashSet<String>>>,
+        last_printers: Arc<RwLock<Vec<PrinterInfo>>>,
+        is_running: Arc<RwLock<bool>>,
+    ) {
         tauri::async_runtime::spawn(async move {
             // Create channel for file system events
             let (fs_tx, mut fs_rx) = mpsc::channel::<()>(100);
 
             // Set up file system watcher
-            let watcher_result = Self::setup_watcher(fs_tx.clone());
+            let watcher_result = Self::setup_unix_watcher(fs_tx);
 
             let _watcher = match watcher_result {
                 Ok(w) => {
-                    info!("File system watcher started successfully (event-based, no polling)");
+                    info!("File system watcher started (event-based, no polling)");
                     w
                 }
                 Err(e) => {
                     warn!(
-                        "Failed to set up file system watcher: {}. Auto-detection disabled, use manual refresh.",
+                        "Failed to set up file system watcher: {}. Auto-detection disabled.",
                         e
                     );
                     return;
@@ -179,60 +179,15 @@ impl PrinterMonitor {
                         tokio::time::sleep(Duration::from_millis(100)).await;
 
                         debug!("File system change detected, checking printers");
-
-                        // Get current printers
-                        let current_printers = match backend.list_printers().await {
-                            Ok(printers) => printers,
-                            Err(e) => {
-                                warn!("Failed to list printers: {}", e);
-                                continue;
-                            }
-                        };
-
-                        let current_ids: HashSet<String> =
-                            current_printers.iter().map(|p| p.id.clone()).collect();
-
-                        // Compare with last known state
-                        let last_ids = last_printer_ids.read().await;
-
-                        if current_ids != *last_ids {
-                            // Find added and removed printers
-                            let added_ids: HashSet<_> = current_ids.difference(&last_ids).collect();
-                            let removed_ids: Vec<String> =
-                                last_ids.difference(&current_ids).cloned().collect();
-
-                            let added: Vec<PrinterInfo> = current_printers
-                                .iter()
-                                .filter(|p| added_ids.contains(&p.id))
-                                .cloned()
-                                .collect();
-
-                            drop(last_ids);
-
-                            // Log changes
-                            for printer in &added {
-                                info!("Printer added: {} ({})", printer.name, printer.id);
-                            }
-                            for id in &removed_ids {
-                                info!("Printer removed: {}", id);
-                            }
-
-                            // Update last known state
-                            *last_printer_ids.write().await = current_ids;
-                            *last_printers.write().await = current_printers.clone();
-
-                            // Emit events
-                            Self::emit_change_events(
-                                &app,
-                                current_printers,
-                                added,
-                                removed_ids,
-                            );
-                        }
+                        Self::check_and_emit_changes(
+                            &app,
+                            &backend,
+                            &last_printer_ids,
+                            &last_printers,
+                        ).await;
                     }
                 }
 
-                // Check if we should stop
                 if !*is_running.read().await {
                     info!("Printer monitor stopped");
                     break;
@@ -241,9 +196,12 @@ impl PrinterMonitor {
         });
     }
 
-    /// Set up the file system watcher.
-    fn setup_watcher(tx: mpsc::Sender<()>) -> Result<RecommendedWatcher, notify::Error> {
-        // Use default config - no polling, pure event-based
+    /// Set up the Unix file system watcher.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn setup_unix_watcher(tx: mpsc::Sender<()>) -> Result<notify::RecommendedWatcher, notify::Error> {
+        use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
+        use std::path::Path;
+
         let config = Config::default();
 
         let mut watcher = RecommendedWatcher::new(
@@ -251,7 +209,6 @@ impl PrinterMonitor {
                 match result {
                     Ok(event) => {
                         debug!("File system event: {:?}", event.kind);
-                        // Send notification (ignore if channel is full)
                         let _ = tx.blocking_send(());
                     }
                     Err(e) => {
@@ -262,18 +219,198 @@ impl PrinterMonitor {
             config,
         )?;
 
-        // Watch CUPS directories
-        for path_str in Self::get_watch_paths() {
+        // CUPS configuration paths
+        let watch_paths = [
+            "/etc/cups/printers.conf",
+            "/etc/cups/ppd",
+            "/private/etc/cups/printers.conf",
+            "/private/etc/cups/ppd",
+        ];
+
+        for path_str in watch_paths {
             let path = Path::new(path_str);
             if path.exists() {
                 match watcher.watch(path, RecursiveMode::NonRecursive) {
                     Ok(_) => info!("Watching: {}", path_str),
-                    Err(e) => debug!("Cannot watch {} (may not exist): {}", path_str, e),
+                    Err(e) => debug!("Cannot watch {}: {}", path_str, e),
                 }
             }
         }
 
         Ok(watcher)
+    }
+
+    /// Windows implementation using Print Spooler Notification API.
+    #[cfg(target_os = "windows")]
+    fn start_windows_watcher(
+        &self,
+        app: AppHandle,
+        mut stop_rx: mpsc::Receiver<()>,
+        debounce_ms: u64,
+        last_printer_ids: Arc<RwLock<HashSet<String>>>,
+        last_printers: Arc<RwLock<Vec<PrinterInfo>>>,
+        is_running: Arc<RwLock<bool>>,
+    ) {
+        use windows::Win32::Graphics::Printing::{
+            FindClosePrinterChangeNotification, FindFirstPrinterChangeNotification,
+            FindNextPrinterChangeNotification, OpenPrinterW, PRINTER_CHANGE_ADD_PRINTER,
+            PRINTER_CHANGE_DELETE_PRINTER, PRINTER_NOTIFY_OPTIONS,
+        };
+        use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT, CloseHandle};
+        use windows::Win32::System::Threading::WaitForSingleObject;
+        use windows::core::PCWSTR;
+
+        tauri::async_runtime::spawn(async move {
+            // Open handle to local print server
+            let mut printer_handle = HANDLE::default();
+            let result = unsafe {
+                OpenPrinterW(PCWSTR::null(), &mut printer_handle, None)
+            };
+
+            if result.is_err() {
+                warn!("Failed to open printer handle: {:?}. Auto-detection disabled.", result.err());
+                return;
+            }
+
+            // Register for printer add/delete notifications
+            let change_handle = unsafe {
+                FindFirstPrinterChangeNotification(
+                    printer_handle,
+                    PRINTER_CHANGE_ADD_PRINTER | PRINTER_CHANGE_DELETE_PRINTER,
+                    0,
+                    None,
+                )
+            };
+
+            if change_handle.is_err() {
+                warn!("Failed to register for printer notifications: {:?}", change_handle.err());
+                unsafe { CloseHandle(printer_handle) };
+                return;
+            }
+
+            let change_handle = change_handle.unwrap();
+            info!("Windows Print Spooler notification registered (event-based, no polling)");
+
+            let backend = NativePrinterBackend::new();
+            let mut last_event_time = std::time::Instant::now();
+
+            loop {
+                // Check for stop signal (non-blocking)
+                match stop_rx.try_recv() {
+                    Ok(_) => {
+                        info!("Printer monitor received stop signal");
+                        break;
+                    }
+                    Err(mpsc::error::TryRecvError::Empty) => {}
+                    Err(mpsc::error::TryRecvError::Disconnected) => break,
+                }
+
+                if !*is_running.blocking_lock() {
+                    break;
+                }
+
+                // Wait for printer change event (with timeout to allow checking stop signal)
+                let wait_result = unsafe {
+                    WaitForSingleObject(change_handle, 1000) // 1 second timeout
+                };
+
+                if wait_result == WAIT_OBJECT_0 {
+                    // Event signaled - printer change detected
+                    let mut change_flags = 0u32;
+                    let next_result = unsafe {
+                        FindNextPrinterChangeNotification(
+                            change_handle,
+                            Some(&mut change_flags),
+                            None,
+                            None,
+                        )
+                    };
+
+                    if next_result.is_ok() {
+                        // Debounce
+                        let now = std::time::Instant::now();
+                        if now.duration_since(last_event_time) >= Duration::from_millis(debounce_ms) {
+                            last_event_time = now;
+
+                            debug!("Windows printer change detected (flags: 0x{:x})", change_flags);
+
+                            // Use blocking task for async operations
+                            let app_clone = app.clone();
+                            let backend_clone = NativePrinterBackend::new();
+                            let ids_clone = Arc::clone(&last_printer_ids);
+                            let printers_clone = Arc::clone(&last_printers);
+
+                            tauri::async_runtime::spawn(async move {
+                                Self::check_and_emit_changes(
+                                    &app_clone,
+                                    &backend_clone,
+                                    &ids_clone,
+                                    &printers_clone,
+                                ).await;
+                            });
+                        }
+                    }
+                }
+                // WAIT_TIMEOUT is normal - just continue loop
+            }
+
+            // Cleanup
+            unsafe {
+                FindClosePrinterChangeNotification(change_handle);
+                CloseHandle(printer_handle);
+            }
+            info!("Printer monitor stopped");
+        });
+    }
+
+    /// Check for printer changes and emit events if needed.
+    async fn check_and_emit_changes(
+        app: &AppHandle,
+        backend: &NativePrinterBackend,
+        last_printer_ids: &Arc<RwLock<HashSet<String>>>,
+        last_printers: &Arc<RwLock<Vec<PrinterInfo>>>,
+    ) {
+        let current_printers = match backend.list_printers().await {
+            Ok(printers) => printers,
+            Err(e) => {
+                warn!("Failed to list printers: {}", e);
+                return;
+            }
+        };
+
+        let current_ids: HashSet<String> = current_printers.iter().map(|p| p.id.clone()).collect();
+
+        // Compare with last known state
+        let last_ids = last_printer_ids.read().await;
+
+        if current_ids != *last_ids {
+            // Find added and removed printers
+            let added_ids: HashSet<_> = current_ids.difference(&last_ids).collect();
+            let removed_ids: Vec<String> = last_ids.difference(&current_ids).cloned().collect();
+
+            let added: Vec<PrinterInfo> = current_printers
+                .iter()
+                .filter(|p| added_ids.contains(&p.id))
+                .cloned()
+                .collect();
+
+            drop(last_ids);
+
+            // Log changes
+            for printer in &added {
+                info!("Printer added: {} ({})", printer.name, printer.id);
+            }
+            for id in &removed_ids {
+                info!("Printer removed: {}", id);
+            }
+
+            // Update last known state
+            *last_printer_ids.write().await = current_ids;
+            *last_printers.write().await = current_printers.clone();
+
+            // Emit events
+            Self::emit_change_events(app, current_printers, added, removed_ids);
+        }
     }
 
     /// Emit change events to the frontend.
