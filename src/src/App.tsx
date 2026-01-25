@@ -55,9 +55,9 @@ function App() {
       setResponse(helloMessage);
       setStatus('connected');
 
-      // Connect to WebSocket via Rust backend
-      console.log('Step 2: Connecting to WebSocket...');
-      const connectResult = await invoke<string>('connect_websocket');
+      // Connect via Rust backend
+      console.log('Step 2: Connecting...');
+      const connectResult = await invoke<string>('connect');
       console.log('Step 2 complete:', connectResult);
 
       // Send the hello message to the server

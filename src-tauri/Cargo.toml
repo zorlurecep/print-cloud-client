@@ -18,6 +18,8 @@ tauri-plugin-log = "2"
 tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = { version = "0.21", features = ["native-tls"] }
 futures-util = "0.3"
+async-trait = "0.1"
+clap = { version = "4", features = ["derive"] }
 
 [features]
 default = ["custom-protocol"]

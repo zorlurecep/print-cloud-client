@@ -1,162 +1,76 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use chrono::Local;
-use futures_util::{SinkExt, StreamExt};
-use log::{error, info};
+mod api;
+mod connection;
+mod state;
+
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
-use tokio::sync::Mutex;
-use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-type WsSender = Arc<Mutex<Option<futures_util::stream::SplitSink<
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
-    Message,
->>>>;
+use clap::{Parser, ValueEnum};
+use connection::WebSocketConnection;
+use log::{error, info};
+use state::AppState;
+use tauri_plugin_log::{Target, TargetKind};
 
-struct AppState {
-    ws_sender: WsSender,
+#[derive(Debug, Clone, ValueEnum)]
+enum LogLevel {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    Error,
 }
 
-#[tauri::command]
-fn greet(name: &str) -> String {
-    let timestamp = Local::now().format("%H:%M:%S").to_string();
-    info!("Greet command invoked with name: {}", name);
-    format!("Hello, {}! [Client -> Service at {}]", name, timestamp)
-}
-
-#[tauri::command]
-async fn connect_websocket(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<String, String> {
-    let url = "ws://localhost:3000/ws";
-    info!("Attempting to connect to WebSocket: {}", url);
-
-    // Check if already connected
-    {
-        let sender = state.ws_sender.lock().await;
-        if sender.is_some() {
-            info!("WebSocket already connected");
-            return Ok("Already connected".to_string());
+impl From<LogLevel> for log::LevelFilter {
+    fn from(level: LogLevel) -> Self {
+        match level {
+            LogLevel::Trace => log::LevelFilter::Trace,
+            LogLevel::Debug => log::LevelFilter::Debug,
+            LogLevel::Info => log::LevelFilter::Info,
+            LogLevel::Warn => log::LevelFilter::Warn,
+            LogLevel::Error => log::LevelFilter::Error,
         }
-    }
-
-    let ws_stream = match connect_async(url).await {
-        Ok((stream, _)) => {
-            info!("WebSocket connected successfully");
-            stream
-        }
-        Err(e) => {
-            error!("Failed to connect to WebSocket: {}", e);
-            return Err(format!("Connection failed: {}", e));
-        }
-    };
-
-    let (write, mut read) = ws_stream.split();
-
-    // Store the sender
-    {
-        let mut sender = state.ws_sender.lock().await;
-        *sender = Some(write);
-    }
-
-    // Emit connected event
-    let _ = app.emit("ws-status", "connected");
-
-    // Spawn a task to handle incoming messages
-    let app_handle = app.clone();
-    let ws_sender = state.ws_sender.clone();
-
-    tauri::async_runtime::spawn(async move {
-        while let Some(msg) = read.next().await {
-            match msg {
-                Ok(Message::Text(text)) => {
-                    info!("Received from server: {}", text);
-                    let _ = app_handle.emit("ws-message", text);
-                }
-                Ok(Message::Close(_)) => {
-                    info!("WebSocket closed by server");
-                    let _ = app_handle.emit("ws-status", "disconnected");
-                    break;
-                }
-                Err(e) => {
-                    error!("WebSocket error: {}", e);
-                    let _ = app_handle.emit("ws-status", "disconnected");
-                    break;
-                }
-                _ => {}
-            }
-        }
-
-        // Clear the sender when connection is closed
-        let mut sender = ws_sender.lock().await;
-        *sender = None;
-    });
-
-    Ok("Connected".to_string())
-}
-
-#[tauri::command]
-async fn send_message(message: String, state: tauri::State<'_, AppState>) -> Result<String, String> {
-    info!("Sending message: {}", message);
-
-    let mut sender_guard = state.ws_sender.lock().await;
-
-    if let Some(ref mut sender) = *sender_guard {
-        match sender.send(Message::Text(message.clone())).await {
-            Ok(_) => {
-                info!("Message sent successfully");
-                Ok("Message sent".to_string())
-            }
-            Err(e) => {
-                error!("Failed to send message: {}", e);
-                *sender_guard = None;
-                Err(format!("Failed to send: {}", e))
-            }
-        }
-    } else {
-        Err("Not connected to WebSocket".to_string())
     }
 }
 
-#[tauri::command]
-async fn disconnect_websocket(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<String, String> {
-    info!("Disconnecting WebSocket");
-
-    let mut sender_guard = state.ws_sender.lock().await;
-
-    if let Some(ref mut sender) = *sender_guard {
-        let _ = sender.send(Message::Close(None)).await;
-    }
-
-    *sender_guard = None;
-    let _ = app.emit("ws-status", "disconnected");
-
-    Ok("Disconnected".to_string())
-}
-
-#[tauri::command]
-async fn get_ws_status(state: tauri::State<'_, AppState>) -> Result<String, String> {
-    let sender = state.ws_sender.lock().await;
-    if sender.is_some() {
-        Ok("connected".to_string())
-    } else {
-        Ok("disconnected".to_string())
-    }
+#[derive(Parser, Debug)]
+#[command(name = "print-cloud-client")]
+#[command(about = "Desktop client for Print Cloud Gateway")]
+#[command(version)]
+struct Args {
+    /// Set the log level
+    #[arg(short = 'v', long = "verbosity", default_value = "info")]
+    log_level: LogLevel,
 }
 
 fn main() {
+    let args = Args::parse();
+    let log_level: log::LevelFilter = args.log_level.into();
+
     tauri::Builder::default()
-        .plugin(tauri_plugin_log::Builder::default().build())
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log_level)
+                .level_for("tungstenite", log::LevelFilter::Info)
+                .level_for("tokio_tungstenite", log::LevelFilter::Info)
+                .targets([
+                    Target::new(TargetKind::Stdout),
+                    Target::new(TargetKind::Webview),
+                ])
+                .build(),
+        )
         .manage(AppState {
-            ws_sender: Arc::new(Mutex::new(None)),
+            connection: Arc::new(WebSocketConnection::new()),
         })
         .invoke_handler(tauri::generate_handler![
-            greet,
-            connect_websocket,
-            send_message,
-            disconnect_websocket,
-            get_ws_status
+            api::greet,
+            connection::commands::connect,
+            connection::commands::send_message,
+            connection::commands::disconnect,
+            connection::commands::get_status,
         ])
-        .setup(|_app| {
-            info!("Application is starting up...");
+        .setup(move |_app| {
+            info!("Application starting with log level: {:?}", log_level);
             Ok(())
         })
         .run(tauri::generate_context!())
