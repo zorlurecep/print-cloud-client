@@ -8,10 +8,11 @@
 //! Planned (post-MVP):
 //! - Electronic scales (RS-232, USB-HID)
 
-pub mod native_printer;
 pub mod printer;
-pub mod printer_monitor;
 
-pub use native_printer::NativePrinterBackend;
-pub use printer::{PrintJob, PrintResult, PrinterBackend, PrinterInfo, PrinterStatus};
-pub use printer_monitor::{PrinterListChangedEvent, PrinterMonitor, PrinterMonitorConfig};
+// Re-export commonly used types for convenience
+pub use printer::{
+    NativePrinterBackend, PrintJob, PrintResult, PrinterBackend, PrinterInfo,
+    PrinterListChangedEvent, PrinterMonitor, PrinterMonitorConfig, PrinterMonitorTrait,
+    PrinterStatus,
+};

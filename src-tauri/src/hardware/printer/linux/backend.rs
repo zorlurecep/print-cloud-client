@@ -1,22 +1,22 @@
-//! Native Printer Backend Implementation
+//! Linux Printer Backend Implementation
 //!
-//! Uses the `printers` crate to interface with the OS print system.
-//! Supports Windows, macOS, and Linux via CUPS.
+//! Uses the `printers` crate to interface with CUPS.
 
 use async_trait::async_trait;
 use log::{debug, info, warn};
 use printers::common::base::job::PrinterJobOptions;
 use printers::common::base::printer::Printer;
 
-use super::{PrintJob, PrintResult, PrinterBackend, PrinterInfo, PrinterStatus};
 use crate::errors::PrintError;
+use crate::hardware::printer::backend::PrinterBackend;
+use crate::hardware::printer::types::{PrintJob, PrintResult, PrinterInfo, PrinterStatus};
 
-/// Native printer backend using the OS print system.
+/// Linux printer backend using CUPS via the `printers` crate.
 #[derive(Debug, Default)]
-pub struct NativePrinterBackend;
+pub struct LinuxPrinterBackend;
 
-impl NativePrinterBackend {
-    /// Create a new native printer backend.
+impl LinuxPrinterBackend {
+    /// Create a new Linux printer backend.
     pub fn new() -> Self {
         Self
     }
@@ -30,41 +30,14 @@ impl NativePrinterBackend {
             uri: Some(printer.uri.clone()),
             is_default: printer.is_default,
             is_shared: printer.is_shared,
-            status: PrinterStatus::Ready, // The printers crate doesn't expose status
+            status: PrinterStatus::Ready,
         }
     }
 
     /// Check if a printer is properly installed (not just discovered).
-    ///
-    /// Installed printers have URIs like:
-    /// - usb://... - USB connected printers (direct USB)
-    /// - ipp://... or ipps://... - Network printers (IPP) or local USB via IPP Everywhere
-    /// - socket://... - Network printers (raw socket)
-    /// - lpd://... - Network printers (LPD)
-    /// - smb://... - Windows shared printers
-    /// - serial://... - Serial port connected printers
-    /// - parallel://... - Parallel port printers
-    /// - hp://... - HP printers via HPLIP
-    /// - gutenprint*://... - Gutenprint driver connections
-    ///
-    /// Discovered but NOT installed printers have:
-    /// - dnssd://... - Bonjour/mDNS discovered (macOS)
-    ///
-    /// macOS note: USB printers often appear with ipp://localhost URIs when using
-    /// IPP Everywhere or AirPrint, not just usb:// URIs.
     fn is_installed_printer(printer: &Printer) -> bool {
         let uri = &printer.uri;
         let uri_lower = uri.to_lowercase();
-
-        // Discovered but not installed printers on macOS use dnssd:// URIs
-        // These are printers found via Bonjour but not yet added to CUPS
-        if uri_lower.starts_with("dnssd://") {
-            debug!(
-                "Filtering out discovered (not installed) printer: {} (uri: {})",
-                printer.name, uri
-            );
-            return false;
-        }
 
         // Filter out printers with empty or placeholder URIs
         if uri.is_empty() || uri == "file:///dev/null" {
@@ -96,7 +69,10 @@ impl NativePrinterBackend {
 
     /// Log all printers found by the system (for debugging).
     fn log_all_printers(printers: &[Printer]) {
-        info!("=== All printers reported by OS ({} total) ===", printers.len());
+        info!(
+            "=== All printers reported by CUPS ({} total) ===",
+            printers.len()
+        );
         for (i, printer) in printers.iter().enumerate() {
             info!(
                 "  [{}] name='{}' system_name='{}' uri='{}' driver='{}' default={} shared={}",
@@ -114,9 +90,9 @@ impl NativePrinterBackend {
 }
 
 #[async_trait]
-impl PrinterBackend for NativePrinterBackend {
+impl PrinterBackend for LinuxPrinterBackend {
     async fn list_printers(&self) -> Result<Vec<PrinterInfo>, PrintError> {
-        info!("Listing available printers");
+        info!("Listing available printers (Linux/CUPS)");
 
         let all_printers = printers::get_printers();
 
@@ -125,10 +101,8 @@ impl PrinterBackend for NativePrinterBackend {
             return Ok(Vec::new());
         }
 
-        // Log all printers for debugging (helps diagnose detection issues)
         Self::log_all_printers(&all_printers);
 
-        // Filter to only installed printers (not just discovered)
         let printer_list: Vec<PrinterInfo> = all_printers
             .iter()
             .filter(|p| Self::is_installed_printer(p))
@@ -136,7 +110,7 @@ impl PrinterBackend for NativePrinterBackend {
             .collect();
 
         info!(
-            "After filtering: {} installed printer(s) (filtered out {} discovered-only)",
+            "After filtering: {} installed printer(s) (filtered out {} invalid)",
             printer_list.len(),
             all_printers.len() - printer_list.len()
         );
@@ -147,13 +121,8 @@ impl PrinterBackend for NativePrinterBackend {
     async fn get_printer_status(&self, printer_id: &str) -> Result<PrinterStatus, PrintError> {
         debug!("Getting status for printer: {}", printer_id);
 
-        // Check if printer exists
         match printers::get_printer_by_name(printer_id) {
-            Some(_) => {
-                // The printers crate doesn't expose detailed status information
-                // We just verify the printer exists and assume it's ready
-                Ok(PrinterStatus::Ready)
-            }
+            Some(_) => Ok(PrinterStatus::Ready),
             None => {
                 warn!("Printer not found: {}", printer_id);
                 Err(PrintError::PrinterNotFound(printer_id.to_string()))
@@ -174,25 +143,22 @@ impl PrinterBackend for NativePrinterBackend {
             job.copies
         );
 
-        // Find the printer by ID (system_name)
         let printer = printers::get_printer_by_name(&job.printer_id).ok_or_else(|| {
             warn!("Printer not found: {}", job.printer_id);
             PrintError::PrinterNotFound(job.printer_id.clone())
         })?;
 
-        // Build print options
         let options = PrinterJobOptions {
             name: Some(job.title.as_str()),
             raw_properties: &[],
         };
 
-        // Submit the print job
         match printer.print(&job.data, options) {
             Ok(_) => {
                 info!("Print job '{}' submitted successfully", job.id);
                 Ok(PrintResult {
                     job_id: job.id,
-                    os_job_id: None, // The printers crate doesn't return an OS job ID
+                    os_job_id: None,
                     success: true,
                     error: None,
                 })
@@ -215,7 +181,6 @@ impl PrinterBackend for NativePrinterBackend {
 
         let printers = printers::get_printers();
 
-        // Find default printer among installed printers only
         let default_printer = printers
             .iter()
             .filter(|p| Self::is_installed_printer(p))
@@ -228,34 +193,5 @@ impl PrinterBackend for NativePrinterBackend {
         }
 
         Ok(default_printer)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn test_list_printers() {
-        let backend = NativePrinterBackend::new();
-        let result = backend.list_printers().await;
-        assert!(result.is_ok());
-        // We can't assert on the number of printers since it depends on the system
-    }
-
-    #[tokio::test]
-    async fn test_get_default_printer() {
-        let backend = NativePrinterBackend::new();
-        let result = backend.get_default_printer().await;
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_get_status_nonexistent_printer() {
-        let backend = NativePrinterBackend::new();
-        let result = backend
-            .get_printer_status("nonexistent_printer_12345")
-            .await;
-        assert!(matches!(result, Err(PrintError::PrinterNotFound(_))));
     }
 }

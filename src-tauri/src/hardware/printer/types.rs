@@ -1,17 +1,13 @@
-//! Printer Backend Abstraction
+//! Common types for printer operations.
 //!
-//! Defines the trait and types for printer operations.
-//! Platform-specific implementations will be added as submodules.
+//! These types are shared across all platform implementations.
 
-use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-
-use crate::errors::PrintError;
 
 /// Information about a printer.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrinterInfo {
-    /// Unique identifier for the printer
+    /// Unique identifier for the printer (system name)
     pub id: String,
 
     /// Human-readable printer name
@@ -127,23 +123,4 @@ pub struct PrintResult {
 
     /// Error message if the job failed
     pub error: Option<String>,
-}
-
-/// Trait for printer backend implementations.
-///
-/// This trait defines the interface that all printer backends must implement.
-/// Different platforms (macOS, Windows, Linux) will have their own implementations.
-#[async_trait]
-pub trait PrinterBackend: Send + Sync {
-    /// List all available printers.
-    async fn list_printers(&self) -> Result<Vec<PrinterInfo>, PrintError>;
-
-    /// Get the status of a specific printer.
-    async fn get_printer_status(&self, printer_id: &str) -> Result<PrinterStatus, PrintError>;
-
-    /// Submit a print job.
-    async fn print(&self, job: PrintJob) -> Result<PrintResult, PrintError>;
-
-    /// Get the default printer, if any.
-    async fn get_default_printer(&self) -> Result<Option<PrinterInfo>, PrintError>;
 }

@@ -17,6 +17,7 @@ pub mod state;
 use std::sync::Arc;
 
 use connection::WebSocketConnection;
+use hardware::PrinterMonitorTrait;
 use log::{debug, error, info, trace};
 use state::AppState;
 use tauri::Manager;
