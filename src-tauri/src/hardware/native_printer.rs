@@ -37,19 +37,28 @@ impl NativePrinterBackend {
     /// Check if a printer is properly installed (not just discovered).
     ///
     /// Installed printers have URIs like:
-    /// - usb://... - USB connected printers
-    /// - ipp://... or ipps://... - Network printers (IPP)
+    /// - usb://... - USB connected printers (direct USB)
+    /// - ipp://... or ipps://... - Network printers (IPP) or local USB via IPP Everywhere
     /// - socket://... - Network printers (raw socket)
     /// - lpd://... - Network printers (LPD)
     /// - smb://... - Windows shared printers
+    /// - serial://... - Serial port connected printers
+    /// - parallel://... - Parallel port printers
+    /// - hp://... - HP printers via HPLIP
+    /// - gutenprint*://... - Gutenprint driver connections
     ///
     /// Discovered but NOT installed printers have:
     /// - dnssd://... - Bonjour/mDNS discovered (macOS)
+    ///
+    /// macOS note: USB printers often appear with ipp://localhost URIs when using
+    /// IPP Everywhere or AirPrint, not just usb:// URIs.
     fn is_installed_printer(printer: &Printer) -> bool {
         let uri = &printer.uri;
+        let uri_lower = uri.to_lowercase();
 
         // Discovered but not installed printers on macOS use dnssd:// URIs
-        if uri.starts_with("dnssd://") {
+        // These are printers found via Bonjour but not yet added to CUPS
+        if uri_lower.starts_with("dnssd://") {
             debug!(
                 "Filtering out discovered (not installed) printer: {} (uri: {})",
                 printer.name, uri
@@ -57,7 +66,7 @@ impl NativePrinterBackend {
             return false;
         }
 
-        // Also filter out printers with empty or placeholder URIs
+        // Filter out printers with empty or placeholder URIs
         if uri.is_empty() || uri == "file:///dev/null" {
             debug!(
                 "Filtering out printer with invalid URI: {} (uri: {})",
@@ -65,6 +74,22 @@ impl NativePrinterBackend {
             );
             return false;
         }
+
+        // Filter out implicit class URIs (virtual printer groups)
+        if uri_lower.starts_with("implicitclass://") {
+            debug!(
+                "Filtering out implicit class: {} (uri: {})",
+                printer.name, uri
+            );
+            return false;
+        }
+
+        // Log accepted printers with their URI scheme for debugging
+        let scheme = uri.split("://").next().unwrap_or("unknown");
+        debug!(
+            "Accepting installed printer: {} (scheme: {}, uri: {})",
+            printer.name, scheme, uri
+        );
 
         true
     }

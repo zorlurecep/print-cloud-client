@@ -4,7 +4,7 @@
 //!
 //! Platform-specific implementations:
 //! - Linux: inotify on CUPS config files (event-based)
-//! - macOS: FSEvents on CUPS config files (event-based)
+//! - macOS: FSEvents on CUPS directories with polling fallback (event-based)
 //! - Windows: Print Spooler Notification API (event-based)
 
 use std::collections::HashSet;
@@ -40,12 +40,15 @@ pub struct PrinterEvent {
 pub struct PrinterMonitorConfig {
     /// Debounce duration for file system events (to batch rapid changes)
     pub debounce_duration_ms: u64,
+    /// Polling interval for fallback polling (macOS uses this as primary mechanism)
+    pub polling_interval_ms: u64,
 }
 
 impl Default for PrinterMonitorConfig {
     fn default() -> Self {
         Self {
             debounce_duration_ms: 500,
+            polling_interval_ms: 3000, // Poll every 3 seconds as fallback
         }
     }
 }
@@ -109,13 +112,19 @@ impl PrinterMonitor {
 
         // Clone for the async task
         let debounce_ms = self.config.debounce_duration_ms;
+        #[allow(unused_variables)]
+        let polling_ms = self.config.polling_interval_ms; // Used on macOS
         let last_printer_ids = Arc::clone(&self.last_printer_ids);
         let last_printers = Arc::clone(&self.last_printers);
         let is_running = Arc::clone(&self.is_running);
 
         // Start platform-specific watcher
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         self.start_unix_watcher(app, stop_rx, debounce_ms, last_printer_ids, last_printers, is_running);
+
+        // macOS: Use FSEvents directory watching (more reliable than watching specific files)
+        #[cfg(target_os = "macos")]
+        self.start_macos_watcher(app, stop_rx, debounce_ms, polling_ms, last_printer_ids, last_printers, is_running);
 
         #[cfg(target_os = "windows")]
         self.start_windows_watcher(app, stop_rx, debounce_ms, last_printer_ids, last_printers, is_running);
@@ -126,8 +135,8 @@ impl PrinterMonitor {
         }
     }
 
-    /// Unix (Linux/macOS) implementation using file system watching.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    /// Linux implementation using inotify file system watching.
+    #[cfg(target_os = "linux")]
     fn start_unix_watcher(
         &self,
         app: AppHandle,
@@ -196,8 +205,8 @@ impl PrinterMonitor {
         });
     }
 
-    /// Set up the Unix file system watcher.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    /// Set up the Linux inotify file system watcher.
+    #[cfg(target_os = "linux")]
     fn setup_unix_watcher(tx: mpsc::Sender<()>) -> Result<notify::RecommendedWatcher, notify::Error> {
         use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
         use std::path::Path;
@@ -219,12 +228,10 @@ impl PrinterMonitor {
             config,
         )?;
 
-        // CUPS configuration paths
+        // CUPS configuration paths (Linux)
         let watch_paths = [
             "/etc/cups/printers.conf",
             "/etc/cups/ppd",
-            "/private/etc/cups/printers.conf",
-            "/private/etc/cups/ppd",
         ];
 
         for path_str in watch_paths {
@@ -235,6 +242,159 @@ impl PrinterMonitor {
                     Err(e) => debug!("Cannot watch {}: {}", path_str, e),
                 }
             }
+        }
+
+        Ok(watcher)
+    }
+
+    /// macOS implementation using FSEvents directory watching.
+    ///
+    /// Watches the CUPS configuration directory for any changes.
+    /// Falls back to polling if FSEvents fails (e.g., due to sandboxing).
+    #[cfg(target_os = "macos")]
+    fn start_macos_watcher(
+        &self,
+        app: AppHandle,
+        mut stop_rx: mpsc::Receiver<()>,
+        debounce_ms: u64,
+        polling_ms: u64,
+        last_printer_ids: Arc<RwLock<HashSet<String>>>,
+        last_printers: Arc<RwLock<Vec<PrinterInfo>>>,
+        is_running: Arc<RwLock<bool>>,
+    ) {
+        tauri::async_runtime::spawn(async move {
+            // Try to set up FSEvents watcher
+            let (fs_tx, mut fs_rx) = mpsc::channel::<()>(100);
+            let watcher_result = Self::setup_macos_watcher(fs_tx);
+
+            let backend = NativePrinterBackend::new();
+
+            match watcher_result {
+                Ok(_watcher) => {
+                    info!("macOS FSEvents watcher started (event-based, no polling)");
+
+                    let mut last_event_time = std::time::Instant::now();
+
+                    loop {
+                        tokio::select! {
+                            _ = stop_rx.recv() => {
+                                info!("Printer monitor received stop signal");
+                                break;
+                            }
+                            Some(_) = fs_rx.recv() => {
+                                // Debounce: wait for events to settle
+                                let now = std::time::Instant::now();
+                                if now.duration_since(last_event_time) < Duration::from_millis(debounce_ms) {
+                                    continue;
+                                }
+                                last_event_time = now;
+
+                                // Small delay to let CUPS finish writing
+                                tokio::time::sleep(Duration::from_millis(200)).await;
+
+                                debug!("macOS FSEvents change detected, checking printers");
+                                Self::check_and_emit_changes(
+                                    &app,
+                                    &backend,
+                                    &last_printer_ids,
+                                    &last_printers,
+                                ).await;
+                            }
+                        }
+
+                        if !*is_running.read().await {
+                            info!("Printer monitor stopped");
+                            break;
+                        }
+                    }
+                }
+                Err(e) => {
+                    // Fall back to polling if FSEvents fails
+                    warn!(
+                        "FSEvents watcher failed: {}. Falling back to polling ({}ms interval)",
+                        e, polling_ms
+                    );
+
+                    let poll_duration = Duration::from_millis(polling_ms);
+
+                    loop {
+                        tokio::select! {
+                            _ = stop_rx.recv() => {
+                                info!("Printer monitor received stop signal");
+                                break;
+                            }
+                            _ = tokio::time::sleep(poll_duration) => {
+                                if !*is_running.read().await {
+                                    info!("Printer monitor stopped");
+                                    break;
+                                }
+
+                                debug!("Polling for printer changes (fallback)");
+                                Self::check_and_emit_changes(
+                                    &app,
+                                    &backend,
+                                    &last_printer_ids,
+                                    &last_printers,
+                                ).await;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// Set up macOS FSEvents watcher for CUPS directories.
+    #[cfg(target_os = "macos")]
+    fn setup_macos_watcher(tx: mpsc::Sender<()>) -> Result<notify::RecommendedWatcher, notify::Error> {
+        use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
+        use std::path::Path;
+
+        // Use FSEvents-optimized config
+        let config = Config::default();
+
+        let mut watcher = RecommendedWatcher::new(
+            move |result: Result<Event, notify::Error>| {
+                match result {
+                    Ok(event) => {
+                        debug!("macOS FSEvents: {:?}", event.kind);
+                        let _ = tx.blocking_send(());
+                    }
+                    Err(e) => {
+                        warn!("macOS FSEvents error: {}", e);
+                    }
+                }
+            },
+            config,
+        )?;
+
+        // Watch CUPS directories (use directory watching, more reliable than file watching)
+        // On macOS, /etc is a symlink to /private/etc
+        let watch_dirs = [
+            "/private/etc/cups",      // CUPS config directory (actual path on macOS)
+            "/Library/Printers",      // Printer drivers and PPDs
+        ];
+
+        let mut watched_any = false;
+        for dir_str in watch_dirs {
+            let path = Path::new(dir_str);
+            if path.exists() && path.is_dir() {
+                match watcher.watch(path, RecursiveMode::Recursive) {
+                    Ok(_) => {
+                        info!("Watching directory: {}", dir_str);
+                        watched_any = true;
+                    }
+                    Err(e) => {
+                        warn!("Cannot watch {}: {}", dir_str, e);
+                    }
+                }
+            } else {
+                debug!("Directory does not exist: {}", dir_str);
+            }
+        }
+
+        if !watched_any {
+            return Err(notify::Error::generic("No CUPS directories could be watched"));
         }
 
         Ok(watcher)
