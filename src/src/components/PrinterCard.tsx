@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -35,11 +35,21 @@ const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange }) => 
     const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
     const [error, setError] = useState<string>('');
 
-    // Initial load and event listener setup
-    useEffect(() => {
-        // Load printers on mount
-        loadPrinters();
+    // Use ref to track selectedPrinter in event handlers without causing re-subscriptions
+    const selectedPrinterRef = useRef<string>(selectedPrinter);
 
+    // Keep ref in sync with state
+    useEffect(() => {
+        selectedPrinterRef.current = selectedPrinter;
+    }, [selectedPrinter]);
+
+    // Initial load - runs only once on mount
+    useEffect(() => {
+        loadPrinters();
+    }, []);
+
+    // Event listener setup - runs only once on mount
+    useEffect(() => {
         // Listen for printer list changes from the backend monitor
         const unlistenChanged = listen<PrinterListChangedEvent>('printer-list-changed', (event) => {
             console.log('Printer list changed:', event.payload);
@@ -48,7 +58,8 @@ const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange }) => 
             setPrinters(newPrinters);
 
             // Auto-select default printer if current selection was removed or none selected
-            if (removed.includes(selectedPrinter) || !selectedPrinter) {
+            const currentSelected = selectedPrinterRef.current;
+            if (removed.includes(currentSelected) || !currentSelected) {
                 const defaultPrinter = newPrinters.find(p => p.is_default);
                 setSelectedPrinter(defaultPrinter?.id || newPrinters[0]?.id || '');
             }
@@ -78,7 +89,7 @@ const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange }) => 
             unlistenAdded.then(fn => fn());
             unlistenRemoved.then(fn => fn());
         };
-    }, [selectedPrinter]);
+    }, []);
 
     const loadPrinters = async () => {
         setIsRefreshing(true);

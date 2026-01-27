@@ -7,15 +7,47 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
-use super::types::PrinterInfo;
+use super::types::{PrinterInfo, PrinterStatus};
+
+/// Serializable printer info for events (matches frontend TypeScript interface).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrinterInfoEvent {
+    pub id: String,
+    pub name: String,
+    pub driver: Option<String>,
+    pub uri: Option<String>,
+    pub is_default: bool,
+    pub is_shared: bool,
+    pub status: String,
+}
+
+impl From<PrinterInfo> for PrinterInfoEvent {
+    fn from(info: PrinterInfo) -> Self {
+        Self {
+            id: info.id,
+            name: info.name,
+            driver: info.driver,
+            uri: info.uri,
+            is_default: info.is_default,
+            is_shared: info.is_shared,
+            status: match info.status {
+                PrinterStatus::Ready => "ready".to_string(),
+                PrinterStatus::Printing => "printing".to_string(),
+                PrinterStatus::Offline => "offline".to_string(),
+                PrinterStatus::Error(e) => format!("error: {}", e),
+                PrinterStatus::Unknown => "unknown".to_string(),
+            },
+        }
+    }
+}
 
 /// Event payload for printer list changes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrinterListChangedEvent {
     /// Current list of installed printers
-    pub printers: Vec<PrinterInfo>,
+    pub printers: Vec<PrinterInfoEvent>,
     /// Printers that were added since last check
-    pub added: Vec<PrinterInfo>,
+    pub added: Vec<PrinterInfoEvent>,
     /// IDs of printers that were removed since last check
     pub removed: Vec<String>,
 }
@@ -23,7 +55,7 @@ pub struct PrinterListChangedEvent {
 /// Event payload for individual printer events.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrinterEvent {
-    pub printer: PrinterInfo,
+    pub printer: PrinterInfoEvent,
 }
 
 /// Printer monitor configuration.

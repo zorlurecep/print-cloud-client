@@ -1,17 +1,16 @@
 //! Linux Printer Backend Implementation
 //!
-//! Uses the `printers` crate to interface with CUPS.
+//! Uses native CUPS API via cups-sys FFI bindings.
 
 use async_trait::async_trait;
 use log::{debug, info, warn};
-use printers::common::base::job::PrinterJobOptions;
-use printers::common::base::printer::Printer;
 
 use crate::errors::PrintError;
 use crate::hardware::printer::backend::PrinterBackend;
+use crate::hardware::printer::cups::{CupsApi, CupsPrinter, CupsPrinterState};
 use crate::hardware::printer::types::{PrintJob, PrintResult, PrinterInfo, PrinterStatus};
 
-/// Linux printer backend using CUPS via the `printers` crate.
+/// Linux printer backend using native CUPS API.
 #[derive(Debug, Default)]
 pub struct LinuxPrinterBackend;
 
@@ -21,22 +20,38 @@ impl LinuxPrinterBackend {
         Self
     }
 
-    /// Convert a `printers` crate Printer to our PrinterInfo.
-    fn convert_printer(printer: &Printer) -> PrinterInfo {
+    /// Convert a CupsPrinter to our PrinterInfo.
+    fn convert_printer(printer: &CupsPrinter) -> PrinterInfo {
+        let status = match printer.state {
+            CupsPrinterState::Idle => PrinterStatus::Ready,
+            CupsPrinterState::Processing => PrinterStatus::Printing,
+            CupsPrinterState::Stopped => {
+                // Check state reasons for more detail
+                if printer.state_reasons.iter().any(|r| r.contains("offline")) {
+                    PrinterStatus::Offline
+                } else if !printer.state_reasons.is_empty() {
+                    PrinterStatus::Error(printer.state_reasons.join(", "))
+                } else {
+                    PrinterStatus::Error("Printer stopped".to_string())
+                }
+            }
+            CupsPrinterState::Unknown => PrinterStatus::Unknown,
+        };
+
         PrinterInfo {
-            id: printer.system_name.clone(),
-            name: printer.name.clone(),
-            driver: Some(printer.driver_name.clone()),
-            uri: Some(printer.uri.clone()),
+            id: printer.name.clone(),
+            name: printer.printer_info.clone(),
+            driver: Some(printer.make_and_model.clone()),
+            uri: Some(printer.device_uri.clone()),
             is_default: printer.is_default,
             is_shared: printer.is_shared,
-            status: PrinterStatus::Ready,
+            status,
         }
     }
 
     /// Check if a printer is properly installed (not just discovered).
-    fn is_installed_printer(printer: &Printer) -> bool {
-        let uri = &printer.uri;
+    fn is_installed_printer(printer: &CupsPrinter) -> bool {
+        let uri = &printer.device_uri;
         let uri_lower = uri.to_lowercase();
 
         // Filter out printers with empty or placeholder URIs
@@ -68,21 +83,22 @@ impl LinuxPrinterBackend {
     }
 
     /// Log all printers found by the system (for debugging).
-    fn log_all_printers(printers: &[Printer]) {
+    fn log_all_printers(printers: &[CupsPrinter]) {
         info!(
             "=== All printers reported by CUPS ({} total) ===",
             printers.len()
         );
         for (i, printer) in printers.iter().enumerate() {
             info!(
-                "  [{}] name='{}' system_name='{}' uri='{}' driver='{}' default={} shared={}",
+                "  [{}] name='{}' info='{}' uri='{}' driver='{}' default={} shared={} state={:?}",
                 i + 1,
                 printer.name,
-                printer.system_name,
-                printer.uri,
-                printer.driver_name,
+                printer.printer_info,
+                printer.device_uri,
+                printer.make_and_model,
                 printer.is_default,
-                printer.is_shared
+                printer.is_shared,
+                printer.state
             );
         }
         info!("=== End of printer list ===");
@@ -92,9 +108,9 @@ impl LinuxPrinterBackend {
 #[async_trait]
 impl PrinterBackend for LinuxPrinterBackend {
     async fn list_printers(&self) -> Result<Vec<PrinterInfo>, PrintError> {
-        info!("Listing available printers (Linux/CUPS)");
+        info!("Listing available printers (Linux/CUPS native)");
 
-        let all_printers = printers::get_printers();
+        let all_printers = CupsApi::get_destinations()?;
 
         if all_printers.is_empty() {
             info!("No printers found on this device");
@@ -121,13 +137,32 @@ impl PrinterBackend for LinuxPrinterBackend {
     async fn get_printer_status(&self, printer_id: &str) -> Result<PrinterStatus, PrintError> {
         debug!("Getting status for printer: {}", printer_id);
 
-        match printers::get_printer_by_name(printer_id) {
-            Some(_) => Ok(PrinterStatus::Ready),
-            None => {
+        let printers = CupsApi::get_destinations()?;
+
+        let printer = printers
+            .iter()
+            .find(|p| p.name == printer_id)
+            .ok_or_else(|| {
                 warn!("Printer not found: {}", printer_id);
-                Err(PrintError::PrinterNotFound(printer_id.to_string()))
+                PrintError::PrinterNotFound(printer_id.to_string())
+            })?;
+
+        let status = match printer.state {
+            CupsPrinterState::Idle => PrinterStatus::Ready,
+            CupsPrinterState::Processing => PrinterStatus::Printing,
+            CupsPrinterState::Stopped => {
+                if printer.state_reasons.iter().any(|r| r.contains("offline")) {
+                    PrinterStatus::Offline
+                } else if !printer.state_reasons.is_empty() {
+                    PrinterStatus::Error(printer.state_reasons.join(", "))
+                } else {
+                    PrinterStatus::Error("Printer stopped".to_string())
+                }
             }
-        }
+            CupsPrinterState::Unknown => PrinterStatus::Unknown,
+        };
+
+        Ok(status)
     }
 
     async fn print(&self, job: PrintJob) -> Result<PrintResult, PrintError> {
@@ -143,22 +178,21 @@ impl PrinterBackend for LinuxPrinterBackend {
             job.copies
         );
 
-        let printer = printers::get_printer_by_name(&job.printer_id).ok_or_else(|| {
+        // Verify printer exists
+        if !CupsApi::printer_exists(&job.printer_id) {
             warn!("Printer not found: {}", job.printer_id);
-            PrintError::PrinterNotFound(job.printer_id.clone())
-        })?;
+            return Err(PrintError::PrinterNotFound(job.printer_id.clone()));
+        }
 
-        let options = PrinterJobOptions {
-            name: Some(job.title.as_str()),
-            raw_properties: &[],
-        };
-
-        match printer.print(&job.data, options) {
-            Ok(_) => {
-                info!("Print job '{}' submitted successfully", job.id);
+        match CupsApi::print(&job.printer_id, &job.data, &job.title, job.copies) {
+            Ok(os_job_id) => {
+                info!(
+                    "Print job '{}' submitted successfully (CUPS job ID: {})",
+                    job.id, os_job_id
+                );
                 Ok(PrintResult {
                     job_id: job.id,
-                    os_job_id: None,
+                    os_job_id: Some(os_job_id.to_string()),
                     success: true,
                     error: None,
                 })
@@ -179,17 +213,25 @@ impl PrinterBackend for LinuxPrinterBackend {
     async fn get_default_printer(&self) -> Result<Option<PrinterInfo>, PrintError> {
         debug!("Getting default printer");
 
-        let printers = printers::get_printers();
+        let default_name = match CupsApi::get_default_printer() {
+            Some(name) => name,
+            None => {
+                info!("No default printer configured");
+                return Ok(None);
+            }
+        };
+
+        let printers = CupsApi::get_destinations()?;
 
         let default_printer = printers
             .iter()
             .filter(|p| Self::is_installed_printer(p))
-            .find(|p| p.is_default)
+            .find(|p| p.name == default_name || p.is_default)
             .map(Self::convert_printer);
 
         match &default_printer {
             Some(printer) => info!("Default printer: {}", printer.name),
-            None => info!("No default printer found"),
+            None => info!("No default printer found (might be filtered)"),
         }
 
         Ok(default_printer)

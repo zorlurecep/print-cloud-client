@@ -17,7 +17,8 @@ use tokio::sync::{mpsc, RwLock};
 use crate::hardware::printer::backend::PrinterBackend;
 use crate::hardware::printer::macos::MacOSPrinterBackend;
 use crate::hardware::printer::monitor::{
-    PrinterEvent, PrinterListChangedEvent, PrinterMonitorConfig, PrinterMonitorTrait,
+    PrinterEvent, PrinterInfoEvent, PrinterListChangedEvent, PrinterMonitorConfig,
+    PrinterMonitorTrait,
 };
 use crate::hardware::printer::types::PrinterInfo;
 
@@ -117,6 +118,12 @@ impl MacOSPrinterMonitor {
 
         let last_ids = last_printer_ids.read().await;
 
+        debug!(
+            "Comparing printer lists: current={} printers, last={} printers",
+            current_ids.len(),
+            last_ids.len()
+        );
+
         if current_ids != *last_ids {
             let added_ids: HashSet<_> = current_ids.difference(&last_ids).collect();
             let removed_ids: Vec<String> = last_ids.difference(&current_ids).cloned().collect();
@@ -140,6 +147,8 @@ impl MacOSPrinterMonitor {
             *last_printers.write().await = current_printers.clone();
 
             Self::emit_change_events(app, current_printers, added, removed_ids);
+        } else {
+            debug!("No printer changes detected");
         }
     }
 
@@ -150,23 +159,38 @@ impl MacOSPrinterMonitor {
         added: Vec<PrinterInfo>,
         removed: Vec<String>,
     ) {
+        info!(
+            "Emitting printer-list-changed event: {} printers, {} added, {} removed",
+            printers.len(),
+            added.len(),
+            removed.len()
+        );
+
+        // Convert PrinterInfo to PrinterInfoEvent for proper serialization
+        let printers_event: Vec<PrinterInfoEvent> =
+            printers.into_iter().map(Into::into).collect();
+        let added_event: Vec<PrinterInfoEvent> = added.into_iter().map(Into::into).collect();
+
         let event = PrinterListChangedEvent {
-            printers: printers.clone(),
-            added: added.clone(),
+            printers: printers_event.clone(),
+            added: added_event.clone(),
             removed: removed.clone(),
         };
 
-        if let Err(e) = app.emit("printer-list-changed", &event) {
-            warn!("Failed to emit printer-list-changed event: {}", e);
+        match app.emit("printer-list-changed", &event) {
+            Ok(_) => info!("Successfully emitted printer-list-changed event"),
+            Err(e) => warn!("Failed to emit printer-list-changed event: {}", e),
         }
 
-        for printer in added {
+        for printer in added_event {
+            info!("Emitting printer-added event for: {}", printer.name);
             if let Err(e) = app.emit("printer-added", PrinterEvent { printer }) {
                 warn!("Failed to emit printer-added event: {}", e);
             }
         }
 
         for id in removed {
+            info!("Emitting printer-removed event for: {}", id);
             if let Err(e) = app.emit("printer-removed", &id) {
                 warn!("Failed to emit printer-removed event: {}", e);
             }
@@ -216,7 +240,9 @@ impl MacOSPrinterMonitor {
         Self::emit_change_events(app, current_printers, added, removed);
     }
 
-    /// Start with FSEvents-based monitoring.
+    /// Start with FSEvents-based monitoring plus supplemental polling for USB devices.
+    /// USB device connections don't always trigger FSEvents in CUPS directories,
+    /// so we poll periodically to catch these changes.
     async fn start_fsevents(
         app: AppHandle,
         mut stop_rx: mpsc::Receiver<()>,
@@ -241,6 +267,12 @@ impl MacOSPrinterMonitor {
         let backend = MacOSPrinterBackend::new();
         let mut last_event_time = std::time::Instant::now();
 
+        // Supplemental poll interval to catch USB device connections
+        // that don't trigger FSEvents (5 seconds)
+        let usb_poll_interval = Duration::from_secs(5);
+        let mut usb_poll_timer = tokio::time::interval(usb_poll_interval);
+        usb_poll_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
         loop {
             tokio::select! {
                 _ = stop_rx.recv() => {
@@ -258,6 +290,17 @@ impl MacOSPrinterMonitor {
                     tokio::time::sleep(Duration::from_millis(200)).await;
 
                     debug!("FSEvents change detected, checking printers");
+                    Self::check_and_emit_changes(
+                        &app,
+                        &backend,
+                        &last_printer_ids,
+                        &last_printers,
+                    ).await;
+                }
+                _ = usb_poll_timer.tick() => {
+                    // Supplemental poll to catch USB device connections
+                    // that don't trigger FSEvents
+                    debug!("Supplemental USB poll, checking printers");
                     Self::check_and_emit_changes(
                         &app,
                         &backend,

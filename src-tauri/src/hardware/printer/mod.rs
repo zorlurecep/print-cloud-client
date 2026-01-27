@@ -30,6 +30,10 @@ pub mod backend;
 pub mod monitor;
 pub mod types;
 
+// CUPS wrapper for macOS and Linux
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub mod cups;
+
 // Platform-specific implementations
 #[cfg(target_os = "linux")]
 pub mod linux;
