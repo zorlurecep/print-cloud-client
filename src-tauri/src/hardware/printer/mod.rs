@@ -12,6 +12,12 @@
 //! - Linux: Uses CUPS and inotify
 //! - macOS: Uses CUPS and FSEvents
 //! - Windows: Uses Print Spooler and Notification API
+//! - Mock: For UI development (no actual printer interaction)
+//!
+//! # Features
+//!
+//! - `mock-printer`: Use mock printer driver instead of native OS drivers.
+//!   Useful for UI development without needing actual printers.
 //!
 //! # Usage
 //!
@@ -30,18 +36,24 @@ pub mod backend;
 pub mod monitor;
 pub mod types;
 
-// CUPS wrapper for macOS and Linux
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+// Mock implementation (always compiled, used when mock-printer feature is enabled)
+pub mod mock;
+
+// CUPS wrapper for macOS and Linux (only when not using mock)
+#[cfg(all(
+    any(target_os = "macos", target_os = "linux"),
+    not(feature = "mock-printer")
+))]
 pub mod cups;
 
-// Platform-specific implementations
-#[cfg(target_os = "linux")]
+// Platform-specific implementations (only when not using mock)
+#[cfg(all(target_os = "linux", not(feature = "mock-printer")))]
 pub mod linux;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "mock-printer")))]
 pub mod macos;
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", not(feature = "mock-printer")))]
 pub mod windows;
 
 // Re-export common types
@@ -49,34 +61,48 @@ pub use backend::PrinterBackend;
 pub use monitor::{PrinterEvent, PrinterListChangedEvent, PrinterMonitorConfig, PrinterMonitorTrait};
 pub use types::{PrintJob, PrintResult, PrinterInfo, PrinterStatus};
 
-// Re-export platform-specific implementations with unified names
+// =============================================================================
+// Type aliases for the active printer implementation
+// =============================================================================
 
-/// Native printer backend for the current platform.
-///
-/// This is a type alias that resolves to the appropriate platform-specific
-/// implementation at compile time.
-#[cfg(target_os = "linux")]
+// When mock-printer feature is enabled, use mock implementations on all platforms
+#[cfg(feature = "mock-printer")]
+pub type NativePrinterBackend = mock::MockPrinterBackend;
+
+#[cfg(feature = "mock-printer")]
+pub type PrinterMonitor = mock::MockPrinterMonitor;
+
+// When mock-printer is NOT enabled, use native platform implementations
+
+/// Native printer backend for Linux (CUPS)
+#[cfg(all(target_os = "linux", not(feature = "mock-printer")))]
 pub type NativePrinterBackend = linux::LinuxPrinterBackend;
 
-#[cfg(target_os = "macos")]
+/// Native printer backend for macOS (CUPS)
+#[cfg(all(target_os = "macos", not(feature = "mock-printer")))]
 pub type NativePrinterBackend = macos::MacOSPrinterBackend;
 
-#[cfg(target_os = "windows")]
+/// Native printer backend for Windows (Print Spooler)
+#[cfg(all(target_os = "windows", not(feature = "mock-printer")))]
 pub type NativePrinterBackend = windows::WindowsPrinterBackend;
 
-/// Printer monitor for the current platform.
-///
-/// This is a type alias that resolves to the appropriate platform-specific
-/// implementation at compile time.
-#[cfg(target_os = "linux")]
+/// Printer monitor for Linux (inotify)
+#[cfg(all(target_os = "linux", not(feature = "mock-printer")))]
 pub type PrinterMonitor = linux::LinuxPrinterMonitor;
 
-#[cfg(target_os = "macos")]
+/// Printer monitor for macOS (FSEvents)
+#[cfg(all(target_os = "macos", not(feature = "mock-printer")))]
 pub type PrinterMonitor = macos::MacOSPrinterMonitor;
 
-#[cfg(target_os = "windows")]
+/// Printer monitor for Windows (Print Spooler Notifications)
+#[cfg(all(target_os = "windows", not(feature = "mock-printer")))]
 pub type PrinterMonitor = windows::WindowsPrinterMonitor;
 
 // Fallback for unsupported platforms (compile error)
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(
+    feature = "mock-printer",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows"
+)))]
 compile_error!("Unsupported platform for printer module. Only Linux, macOS, and Windows are supported.");

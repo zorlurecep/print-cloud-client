@@ -38,5 +38,7 @@ windows = { version = "0.58", features = [
 ] }
 
 [features]
-default = ["custom-protocol"]
+default = ["custom-protocol", "mock-printer"]
 custom-protocol = ["tauri/custom-protocol"]
+# Enable mock printer driver for UI development (no actual printer interaction)
+mock-printer = []
