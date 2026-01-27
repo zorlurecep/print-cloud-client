@@ -32,11 +32,14 @@
 //! ```
 
 // Common types and traits
+#[path = "printer_backend.rs"]
 pub mod backend;
+#[path = "printer_monitor.rs"]
 pub mod monitor;
 pub mod types;
 
 // Mock implementation (always compiled, used when mock-printer feature is enabled)
+#[path = "mock/mock.rs"]
 pub mod mock;
 
 // CUPS wrapper for macOS and Linux (only when not using mock)
@@ -44,16 +47,20 @@ pub mod mock;
     any(target_os = "macos", target_os = "linux"),
     not(feature = "mock-printer")
 ))]
+#[path = "cups/cups.rs"]
 pub mod cups;
 
 // Platform-specific implementations (only when not using mock)
 #[cfg(all(target_os = "linux", not(feature = "mock-printer")))]
+#[path = "linux/linux.rs"]
 pub mod linux;
 
 #[cfg(all(target_os = "macos", not(feature = "mock-printer")))]
+#[path = "macos/macos.rs"]
 pub mod macos;
 
 #[cfg(all(target_os = "windows", not(feature = "mock-printer")))]
+#[path = "windows/windows.rs"]
 pub mod windows;
 
 // Re-export common types

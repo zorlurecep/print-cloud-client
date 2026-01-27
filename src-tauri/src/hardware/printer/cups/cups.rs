@@ -6,3 +6,7 @@
 mod api;
 
 pub use api::{CupsApi, CupsPrinter, CupsPrinterState};
+
+mod api;
+
+pub use api::{CupsApi, CupsPrinter, CupsPrinterState};
