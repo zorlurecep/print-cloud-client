@@ -3,14 +3,17 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import './index.css';
 import StatusCard from './components/StatusCard';
+import PrinterCard from './components/PrinterCard';
+
+type ConnectionStatus = 'connected' | 'disconnected' | 'connecting' | 'error';
 
 function App() {
   const [response, setResponse] = useState<string>('');
-  const [status, setStatus] = useState<'connected' | 'disconnected' | 'error'>('disconnected');
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [platform, setPlatform] = useState<string>('Detecting...');
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [wsStatus, setWsStatus] = useState<'connected' | 'disconnected' | 'connecting'>('disconnected');
   const [serverResponse, setServerResponse] = useState<string>('');
+  const [printJobStatus, setPrintJobStatus] = useState<string>('');
 
   useEffect(() => {
     // Detect platform
@@ -23,9 +26,10 @@ function App() {
     // Listen for WebSocket status changes from Rust backend
     const unlistenStatus = listen<string>('ws-status', (event) => {
       console.log('WS Status:', event.payload);
-      setWsStatus(event.payload as 'connected' | 'disconnected');
       if (event.payload === 'connected') {
-        setStatus('connected');
+        setConnectionStatus('connected');
+      } else if (event.payload === 'disconnected') {
+        setConnectionStatus('disconnected');
       }
     });
 
@@ -45,7 +49,7 @@ function App() {
   const sendToServer = async () => {
     setIsLoading(true);
     setServerResponse('');
-    setWsStatus('connecting');
+    setConnectionStatus('connecting');
 
     try {
       // First get the hello message from Rust backend
@@ -53,12 +57,12 @@ function App() {
       const helloMessage = await invoke<string>('greet', { name: 'World' });
       console.log('Step 1 complete:', helloMessage);
       setResponse(helloMessage);
-      setStatus('connected');
 
-      // Connect to WebSocket via Rust backend
-      console.log('Step 2: Connecting to WebSocket...');
-      const connectResult = await invoke<string>('connect_websocket');
+      // Connect via Rust backend
+      console.log('Step 2: Connecting...');
+      const connectResult = await invoke<string>('connect');
       console.log('Step 2 complete:', connectResult);
+      // Status will be updated via the ws-status event
 
       // Send the hello message to the server
       console.log('Step 3: Sending message...');
@@ -69,10 +73,19 @@ function App() {
       console.error('Error occurred:', error);
       const errorMsg = error instanceof Error ? error.message : String(error);
       setServerResponse(`Error: ${errorMsg}`);
-      setStatus('error');
-      setWsStatus('disconnected');
+      setConnectionStatus('error');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const disconnect = async () => {
+    try {
+      await invoke<string>('disconnect');
+      setConnectionStatus('disconnected');
+      setServerResponse('');
+    } catch (error: unknown) {
+      console.error('Disconnect error:', error);
     }
   };
 
@@ -88,19 +101,29 @@ function App() {
           <h2>Connection Test</h2>
           <p>Click the button to send a hello message to the server via WebSocket.</p>
 
-          <button
-            onClick={sendToServer}
-            disabled={isLoading}
-            className="primary-btn"
-          >
-            {isLoading ? 'Sending...' : 'Send Hello to Server'}
-          </button>
+          <div className="button-row">
+            <button
+              onClick={sendToServer}
+              disabled={isLoading || connectionStatus === 'connected'}
+              className="primary-btn"
+            >
+              {isLoading ? 'Sending...' : 'Send Hello to Server'}
+            </button>
+            {connectionStatus === 'connected' && (
+              <button
+                onClick={disconnect}
+                className="secondary-btn"
+              >
+                Disconnect
+              </button>
+            )}
+          </div>
 
           <div className="response-area">
             <div className="message-row">
               <span className="label">Client:</span>
               {response ? (
-                <span className={status === 'error' ? 'error-text' : 'response-text'}>{response}</span>
+                <span className={connectionStatus === 'error' ? 'error-text' : 'response-text'}>{response}</span>
               ) : (
                 <span className="placeholder">Hello message will appear here...</span>
               )}
@@ -114,13 +137,15 @@ function App() {
               )}
             </div>
           </div>
-
-          <div className="ws-status">
-            WebSocket: <span className={`ws-badge ws-${wsStatus}`}>{wsStatus}</span>
-          </div>
         </div>
 
-        <StatusCard status={status} platform={platform} />
+        <PrinterCard onPrintJobStatusChange={setPrintJobStatus} />
+
+        <StatusCard
+          connectionStatus={connectionStatus}
+          platform={platform}
+          printJobStatus={printJobStatus || undefined}
+        />
       </main>
 
       <footer>
