@@ -48,6 +48,7 @@ impl From<LogLevel> for log::LevelFilter {
 /// Run the Tauri application with the specified log level.
 pub fn run(log_level: log::LevelFilter) {
     tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(log_level)
@@ -69,6 +70,8 @@ pub fn run(log_level: log::LevelFilter) {
             api::printer::test_print,
             // Connection commands
             connection::commands::connect,
+            connection::commands::connect_with_token,
+            connection::commands::poll_for_token,
             connection::commands::disconnect,
             connection::commands::send_message,
             connection::commands::get_status,

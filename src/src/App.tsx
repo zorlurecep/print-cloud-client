@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-shell';
 import './index.css';
 import StatusCard from './components/StatusCard';
 import PrinterCard from './components/PrinterCard';
 
-type ConnectionStatus = 'connected' | 'disconnected' | 'connecting' | 'error';
+type ConnectionStatus = 'connected' | 'disconnected' | 'connecting' | 'error' | 'authenticating';
 
 function App() {
   const [response, setResponse] = useState<string>('');
@@ -14,6 +15,8 @@ function App() {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [serverResponse, setServerResponse] = useState<string>('');
   const [printJobStatus, setPrintJobStatus] = useState<string>('');
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [authToken, setAuthToken] = useState<string>('');
 
   useEffect(() => {
     // Detect platform
@@ -89,6 +92,43 @@ function App() {
     }
   };
 
+  const handleLogin = async () => {
+    setIsLoading(true);
+    setConnectionStatus('authenticating');
+    
+    try {
+      // Open login page in browser
+      await open('http://localhost:3001');
+      
+      // Start polling for token
+      const token = await invoke<string>('poll_for_token', { 
+        maxAttempts: 30,  // 60 seconds / 2 seconds = 30 attempts
+        intervalMs: 2000 
+      });
+      
+      if (token) {
+        setAuthToken(token);
+        setIsAuthenticated(true);
+        setConnectionStatus('connecting');
+        
+        // Connect to WebSocket with token
+        const connectResult = await invoke<string>('connect_with_token', { token });
+        console.log('Connected with auth:', connectResult);
+        setConnectionStatus('connected');
+      } else {
+        setConnectionStatus('error');
+        setServerResponse('Login timeout - no token received');
+      }
+    } catch (error: unknown) {
+      console.error('Login error:', error);
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      setServerResponse(`Login error: ${errorMsg}`);
+      setConnectionStatus('error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   return (
     <div className="container">
       <header>
@@ -98,48 +138,68 @@ function App() {
 
       <main>
         <div className="card">
-          <h2>Connection Test</h2>
-          <p>Click the button to send a hello message to the server via WebSocket.</p>
-
-          <div className="button-row">
-            <button
-              onClick={sendToServer}
-              disabled={isLoading || connectionStatus === 'connected'}
-              className="primary-btn"
-            >
-              {isLoading ? 'Sending...' : 'Send Hello to Server'}
-            </button>
-            {connectionStatus === 'connected' && (
+          <h2>Authentication</h2>
+          {!isAuthenticated ? (
+            <>
+              <p>Click the button to login via browser</p>
               <button
-                onClick={disconnect}
-                className="secondary-btn"
+                onClick={handleLogin}
+                disabled={isLoading}
+                className="primary-btn"
               >
-                Disconnect
+                {isLoading ? 'Waiting for login...' : 'Login'}
               </button>
-            )}
-          </div>
-
-          <div className="response-area">
-            <div className="message-row">
-              <span className="label">Client:</span>
-              {response ? (
-                <span className={connectionStatus === 'error' ? 'error-text' : 'response-text'}>{response}</span>
-              ) : (
-                <span className="placeholder">Hello message will appear here...</span>
-              )}
-            </div>
-            <div className="message-row">
-              <span className="label">Server:</span>
-              {serverResponse ? (
-                <span className="response-text server-response">{serverResponse}</span>
-              ) : (
-                <span className="placeholder">Waiting for server response...</span>
-              )}
-            </div>
-          </div>
+            </>
+          ) : (
+            <p className="response-text">✓ Authenticated</p>
+          )}
         </div>
 
-        <PrinterCard onPrintJobStatusChange={setPrintJobStatus} />
+        {isAuthenticated && (
+          <div className="card">
+            <h2>Connection Test</h2>
+            <p>Click the button to send a hello message to the server via WebSocket.</p>
+
+            <div className="button-row">
+              <button
+                onClick={sendToServer}
+                disabled={isLoading || connectionStatus === 'connected'}
+                className="primary-btn"
+              >
+                {isLoading ? 'Sending...' : 'Send Hello to Server'}
+              </button>
+              {connectionStatus === 'connected' && (
+                <button
+                  onClick={disconnect}
+                  className="secondary-btn"
+                >
+                  Disconnect
+                </button>
+              )}
+            </div>
+
+            <div className="response-area">
+              <div className="message-row">
+                <span className="label">Client:</span>
+                {response ? (
+                  <span className={connectionStatus === 'error' ? 'error-text' : 'response-text'}>{response}</span>
+                ) : (
+                  <span className="placeholder">Hello message will appear here...</span>
+                )}
+              </div>
+              <div className="message-row">
+                <span className="label">Server:</span>
+                {serverResponse ? (
+                  <span className="response-text server-response">{serverResponse}</span>
+                ) : (
+                  <span className="placeholder">Waiting for server response...</span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {isAuthenticated && <PrinterCard onPrintJobStatusChange={setPrintJobStatus} />}
 
         <StatusCard
           connectionStatus={connectionStatus}

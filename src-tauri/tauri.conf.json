@@ -4,15 +4,16 @@
   "version": "0.1.0",
   "identifier": "com.printcloud.client",
   "build": {
-    "beforeDevCommand": "",
-    "beforeBuildCommand": "",
-    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "cd src && npm run dev",
+    "beforeBuildCommand": "cd src && npm run build",
+    "devUrl": "http://localhost:5173",
     "frontendDist": "../src/dist"
   },
   "app": {
     "withGlobalTauri": true,
     "windows": [
       {
+        "label": "main",
         "title": "Print Cloud Client",
         "width": 500,
         "height": 600,
@@ -22,7 +23,13 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://localhost:3000 wss://localhost:3000"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://localhost:3000 wss://localhost:3000 http://localhost:34521 ws://localhost:3001",
+      "capabilities": ["default"]
+    }
+  },
+  "plugins": {
+    "shell": {
+      "open": true
     }
   }
 }
