@@ -4,7 +4,6 @@
 
 use log::debug;
 use tauri::AppHandle;
-use serde_json::Value;
 
 use crate::state::{AppState, ConnectionStatus};
 
@@ -47,9 +46,9 @@ pub async fn connect_with_token(
     // Connect to WebSocket
     match state.connection.connect(&url, &app).await {
         Ok(_) => {
-            // Send AUTH message with token
+            // Send AUTH message with token (lowercase to match server)
             let auth_message = serde_json::json!({
-                "type": "AUTH",
+                "type": "auth",
                 "payload": {
                     "token": token,
                     "deviceName": std::env::var("COMPUTERNAME")

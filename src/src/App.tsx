@@ -40,7 +40,20 @@ function App() {
     // Listen for WebSocket messages from Rust backend
     const unlistenMessage = listen<string>('ws-message', (event) => {
       console.log('WS Message:', event.payload);
-      setServerResponse(event.payload);
+      
+      try {
+        const message = JSON.parse(event.payload);
+        
+        // Check for AUTH_RESULT with "tokens matched" (lowercase type)
+        if (message.type === 'auth_result' && message.payload?.message === 'tokens matched') {
+          setServerResponse('✓ Authentication successful - Tokens matched!');
+          setConnectionStatus('connected');
+        } else {
+          setServerResponse(event.payload);
+        }
+      } catch {
+        setServerResponse(event.payload);
+      }
     });
 
     // Cleanup listeners on unmount
@@ -94,12 +107,15 @@ function App() {
   };
 
   const handleLogin = async () => {
+    console.log('Login button clicked');
     setIsLoading(true);
     setConnectionStatus('authenticating');
     
     try {
       // Open login page in browser
-      await open('http://localhost:3001');
+      console.log('Opening browser to http://localhost:4000');
+      await open('http://localhost:4000');
+      console.log('Browser opened successfully');
       
       // Start polling for token
       const token = await invoke<string>('poll_for_token', { 
