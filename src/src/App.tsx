@@ -16,7 +16,6 @@ function App() {
   const [serverResponse, setServerResponse] = useState<string>('');
   const [printJobStatus, setPrintJobStatus] = useState<string>('');
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
-  const [authToken, setAuthToken] = useState<string>('');
 
   useEffect(() => {
     // Detect platform
@@ -123,7 +122,6 @@ function App() {
       });
       
       if (token) {
-        setAuthToken(token);
         setIsAuthenticated(true);
         setConnectionStatus('connecting');
         
