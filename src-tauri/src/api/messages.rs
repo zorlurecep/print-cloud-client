@@ -1,0 +1,151 @@
+//! Message Handler API
+//!
+//! Handles incoming messages from various sources (WebSocket, HTTP, etc.)
+//! Routes messages to appropriate handlers based on message type.
+
+use crate::state::AppState;
+use log::{debug, error, info};
+use tauri::{AppHandle, Emitter, Manager};
+
+use super::file_ops::{Base64DataUrl, ContentProvider};
+
+/// Handle incoming message from any connection type
+pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+    match message.get("type").and_then(|v| v.as_str()) {
+        Some("print_job") => handle_print_job(app, message).await,
+        Some(msg_type) => {
+            debug!("Ignoring unknown message type: {}", msg_type);
+            Ok(())
+        }
+        None => {
+            debug!("Message missing 'type' field");
+            Ok(())
+        }
+    }
+}
+
+/// Handle print_job message
+async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+    debug!("Processing print_job message");
+
+    // Extract printer location and content URL from payload
+    let printer_location = message
+        .get("payload")
+        .and_then(|p| p.get("target"))
+        .and_then(|t| t.get("location"))
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing required field: payload.target.location".to_string())?;
+
+    let content_url = message
+        .get("payload")
+        .and_then(|p| p.get("document"))
+        .and_then(|d| d.get("contentUrl"))
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing required field: payload.document.contentUrl".to_string())?;
+
+    debug!("Print job for printer: {}", printer_location);
+
+    // Create content provider (for now only base64 data URLs)
+    let content_provider =
+        Base64DataUrl::from_pdf(content_url.to_string()).map_err(|e| {
+            error!("Failed to create content provider: {}", e);
+            e
+        })?;
+
+    // Process the print job
+    process_print_job(app, printer_location, Box::new(content_provider)).await
+}
+
+/// Process a print job: fetch content, save to file, and print
+async fn process_print_job(
+    app: &AppHandle,
+    printer_id: &str,
+    content_provider: Box<dyn ContentProvider>,
+) -> Result<(), String> {
+    use std::path::Path;
+
+    debug!("Fetching document content");
+
+    // Fetch content from provider
+    let pdf_bytes = content_provider.fetch_content().await.map_err(|e| {
+        error!("Failed to fetch content: {}", e);
+        e
+    })?;
+
+    debug!("Content fetched successfully, {} bytes", pdf_bytes.len());
+
+    // Create a temporary file for the PDF
+    let temp_dir = std::env::temp_dir();
+    let file_name = format!("print_job_{}.pdf", uuid::Uuid::new_v4());
+    let file_path = temp_dir.join(&file_name);
+
+    debug!("Writing content to temporary file: {}", file_path.display());
+
+    // Write the PDF content to the file
+    std::fs::write(&file_path, &pdf_bytes).map_err(|e| {
+        error!("Failed to write file: {}", e);
+        format!("Failed to write PDF file: {}", e)
+    })?;
+
+    debug!("File written successfully");
+
+    // Get the printer backend
+    let state = app.state::<AppState>();
+    let mode = state.get_printer_backend_mode().await;
+    let backend = match mode {
+        crate::state::PrinterBackendMode::Mock => {
+            Box::new(crate::hardware::printer::backends::mock::MockBackend::new())
+                as Box<dyn crate::hardware::printer::PrinterOperations>
+        }
+        crate::state::PrinterBackendMode::Platform => crate::hardware::printer::create_backend(),
+    };
+
+    debug!("Submitting print job to printer: {}", printer_id);
+
+    // Print the file
+    match backend.print_file(printer_id, Path::new(&file_path)) {
+        Ok(job_id) => {
+            info!(
+                "Print job submitted successfully. Printer: {}, Job ID: {}",
+                printer_id, job_id
+            );
+            let _ = app.emit(
+                "print-success",
+                &serde_json::json!({
+                    "printer": printer_id,
+                    "jobId": job_id.to_string(),
+                    "message": format!("Print job submitted to {}", printer_id)
+                }),
+            );
+
+            // Clean up the temporary file
+            if let Err(e) = std::fs::remove_file(&file_path) {
+                debug!("Failed to remove temporary file: {}", e);
+            }
+
+            Ok(())
+        }
+        Err(e) => {
+            error!(
+                "Failed to print file on printer {}: {}",
+                printer_id, e
+            );
+
+            // Clean up the temporary file
+            if let Err(cleanup_err) = std::fs::remove_file(&file_path) {
+                debug!("Failed to remove temporary file after error: {}", cleanup_err);
+            }
+
+            let error_msg = format!("Failed to print on {}: {}", printer_id, e);
+            let _ = app.emit(
+                "print-error",
+                &serde_json::json!({
+                    "printer": printer_id,
+                    "error": error_msg.clone()
+                }),
+            );
+
+            Err(error_msg)
+        }
+    }
+}
