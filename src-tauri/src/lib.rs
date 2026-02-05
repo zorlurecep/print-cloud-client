@@ -17,7 +17,6 @@ pub mod state;
 use std::sync::Arc;
 
 use connection::WebSocketConnection;
-use hardware::PrinterMonitorTrait;
 use log::{debug, error, info, trace};
 use state::AppState;
 use tauri::Manager;
@@ -89,7 +88,7 @@ pub fn run(log_level: log::LevelFilter) {
             tauri::async_runtime::spawn(async move {
                 // Get state from the app handle inside the async block
                 let state = app_handle.state::<AppState>();
-                state.printer_monitor.start(app_handle.clone()).await;
+                state.printer_monitor.start_monitoring();
             });
 
             Ok(())

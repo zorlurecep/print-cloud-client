@@ -11,7 +11,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::connection::Connection;
-use crate::hardware::PrinterMonitor;
+use crate::hardware::printer::PrinterMonitor;
 
 /// Connection status state machine.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,7 +83,7 @@ impl AppState {
             connection_status: RwLock::new(ConnectionStatus::default()),
             auth_token: RwLock::new(None),
             config: RwLock::new(AppConfig::default()),
-            printer_monitor: PrinterMonitor::new(),
+            printer_monitor: PrinterMonitor::new(crate::hardware::printer::create_backend()),
         }
     }
 
@@ -94,7 +94,7 @@ impl AppState {
             connection_status: RwLock::new(ConnectionStatus::default()),
             auth_token: RwLock::new(None),
             config: RwLock::new(config),
-            printer_monitor: PrinterMonitor::new(),
+            printer_monitor: PrinterMonitor::new(crate::hardware::printer::create_backend()),
         }
     }
 
