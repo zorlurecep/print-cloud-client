@@ -24,7 +24,26 @@
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://localhost:3000 wss://localhost:3000 http://localhost:34521 ws://localhost:3001",
-      "capabilities": ["default"]
+      "capabilities": [
+        {
+          "identifier": "default",
+          "description": "Default capability for Print Cloud Client",
+          "windows": ["main"],
+          "permissions": [
+            "core:window:allow-inner-size",
+            "core:window:allow-outer-size",
+            "core:window:allow-is-fullscreen",
+            "core:window:allow-is-focused",
+            "core:window:allow-is-minimized",
+            "core:window:allow-is-maximized",
+            "core:window:allow-is-resizable",
+            "core:window:allow-is-decorated",
+            "core:window:allow-is-always-on-top",
+            "core:window:allow-theme",
+            "shell:allow-open"
+          ]
+        }
+      ]
     }
   },
   "plugins": {

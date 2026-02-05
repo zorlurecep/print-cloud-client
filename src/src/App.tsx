@@ -40,10 +40,10 @@ function App() {
     // Listen for WebSocket messages from Rust backend
     const unlistenMessage = listen<string>('ws-message', (event) => {
       console.log('WS Message:', event.payload);
-      
+
       try {
         const message = JSON.parse(event.payload);
-        
+
         // Check for AUTH_RESULT with "tokens matched" (lowercase type)
         if (message.type === 'auth_result' && message.payload?.message === 'tokens matched') {
           setServerResponse('✓ Authentication successful - Tokens matched!');
@@ -110,23 +110,23 @@ function App() {
     console.log('Login button clicked');
     setIsLoading(true);
     setConnectionStatus('authenticating');
-    
+
     try {
       // Open login page in browser
       console.log('Opening browser to http://localhost:4000');
       await open('http://localhost:4000');
       console.log('Browser opened successfully');
-      
+
       // Start polling for token
-      const token = await invoke<string>('poll_for_token', { 
+      const token = await invoke<string>('poll_for_token', {
         maxAttempts: 30,  // 60 seconds / 2 seconds = 30 attempts
-        intervalMs: 2000 
+        intervalMs: 2000
       });
-      
+
       if (token) {
         setIsAuthenticated(true);
         setConnectionStatus('connecting');
-        
+
         // Connect to WebSocket with token
         const connectResult = await invoke<string>('connect_with_token', { token });
         console.log('Connected with auth:', connectResult);
