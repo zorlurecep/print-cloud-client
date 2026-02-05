@@ -67,6 +67,8 @@ pub fn run(log_level: log::LevelFilter) {
             api::printer::list_printers,
             api::printer::get_default_printer,
             api::printer::test_print,
+            api::printer::toggle_printer_backend,
+            api::printer::get_printer_backend_mode,
             // Connection commands
             connection::commands::connect,
             connection::commands::connect_with_token,

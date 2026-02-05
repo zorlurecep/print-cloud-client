@@ -5,6 +5,7 @@ import { open } from '@tauri-apps/plugin-shell';
 import './index.css';
 import StatusCard from './components/StatusCard';
 import PrinterCard from './components/PrinterCard';
+import DebugPrinter from './components/DebugPrinter';
 
 type ConnectionStatus = 'connected' | 'disconnected' | 'connecting' | 'error' | 'authenticating';
 
@@ -16,6 +17,7 @@ function App() {
   const [serverResponse, setServerResponse] = useState<string>('');
   const [printJobStatus, setPrintJobStatus] = useState<string>('');
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [showDebugUI, setShowDebugUI] = useState<boolean>(false);
 
   useEffect(() => {
     // Detect platform
@@ -127,6 +129,11 @@ function App() {
     }
   };
 
+  // Show debug UI if requested
+  if (showDebugUI) {
+    return <DebugPrinter onBack={() => setShowDebugUI(false)} />;
+  }
+
   return (
     <div className="container">
       <header>
@@ -154,50 +161,61 @@ function App() {
         </div>
 
         {isAuthenticated && (
-          <div className="card">
-            <h2>Connection Test</h2>
-            <p>Click the button to send a hello message to the server via WebSocket.</p>
+          <>
+            <div className="card">
+              <h2>Connection Test</h2>
+              <p>Click the button to send a hello message to the server via WebSocket.</p>
 
-            <div className="button-row">
-              <button
-                onClick={sendToServer}
-                disabled={isLoading || connectionStatus === 'connected'}
-                className="primary-btn"
-              >
-                {isLoading ? 'Sending...' : 'Send Hello to Server'}
-              </button>
-              {connectionStatus === 'connected' && (
+              <div className="button-row">
                 <button
-                  onClick={disconnect}
-                  className="secondary-btn"
+                  onClick={sendToServer}
+                  disabled={isLoading || connectionStatus === 'connected'}
+                  className="primary-btn"
                 >
-                  Disconnect
+                  {isLoading ? 'Sending...' : 'Send Hello to Server'}
                 </button>
-              )}
+                {connectionStatus === 'connected' && (
+                  <button
+                    onClick={disconnect}
+                    className="secondary-btn"
+                  >
+                    Disconnect
+                  </button>
+                )}
+              </div>
+
+              <div className="response-area">
+                <div className="message-row">
+                  <span className="label">Client:</span>
+                  {response ? (
+                    <span className={connectionStatus === 'error' ? 'error-text' : 'response-text'}>{response}</span>
+                  ) : (
+                    <span className="placeholder">Hello message will appear here...</span>
+                  )}
+                </div>
+                <div className="message-row">
+                  <span className="label">Server:</span>
+                  {serverResponse ? (
+                    <span className="response-text server-response">{serverResponse}</span>
+                  ) : (
+                    <span className="placeholder">Waiting for server response...</span>
+                  )}
+                </div>
+              </div>
             </div>
 
-            <div className="response-area">
-              <div className="message-row">
-                <span className="label">Client:</span>
-                {response ? (
-                  <span className={connectionStatus === 'error' ? 'error-text' : 'response-text'}>{response}</span>
-                ) : (
-                  <span className="placeholder">Hello message will appear here...</span>
-                )}
-              </div>
-              <div className="message-row">
-                <span className="label">Server:</span>
-                {serverResponse ? (
-                  <span className="response-text server-response">{serverResponse}</span>
-                ) : (
-                  <span className="placeholder">Waiting for server response...</span>
-                )}
-              </div>
-            </div>
-          </div>
+            <PrinterCard onPrintJobStatusChange={setPrintJobStatus} />
+          </>
         )}
 
-        {isAuthenticated && <PrinterCard onPrintJobStatusChange={setPrintJobStatus} />}
+        <div className="card">
+          <button
+            onClick={() => setShowDebugUI(true)}
+            className="secondary-btn"
+          >
+            Debug Printer Backend
+          </button>
+        </div>
 
         <StatusCard
           connectionStatus={connectionStatus}
