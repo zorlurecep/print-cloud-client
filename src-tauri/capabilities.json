@@ -1,0 +1,20 @@
+[
+  {
+    "identifier": "default",
+    "description": "Default capability for Print Cloud Client",
+    "windows": ["main"],
+    "permissions": [
+      "core:window:allow-inner-size",
+      "core:window:allow-outer-size",
+      "core:window:allow-is-fullscreen",
+      "core:window:allow-is-focused",
+      "core:window:allow-is-minimized",
+      "core:window:allow-is-maximized",
+      "core:window:allow-is-resizable",
+      "core:window:allow-is-decorated",
+      "core:window:allow-is-always-on-top",
+      "core:window:allow-theme",
+      "shell:allow-open"
+    ]
+  }
+]

@@ -109,6 +109,33 @@ impl Connection for WebSocketConnection {
             *sender = None;
         });
 
+        // Spawn a heartbeat task
+        let ws_sender_heartbeat = self.sender.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(30));
+            loop {
+                interval.tick().await;
+                
+                let mut sender_guard = ws_sender_heartbeat.lock().await;
+                if let Some(ref mut sender) = *sender_guard {
+                    let heartbeat_msg = r#"{"type":"heartbeat"}"#;
+                    match sender.send(Message::Text(heartbeat_msg.to_string())).await {
+                        Ok(_) => {
+                            debug!("Heartbeat sent");
+                        }
+                        Err(e) => {
+                            error!("Failed to send heartbeat: {}", e);
+                            *sender_guard = None;
+                            break;
+                        }
+                    }
+                } else {
+                    // Connection closed, exit heartbeat loop
+                    break;
+                }
+            }
+        });
+
         Ok("Connected".to_string())
     }
 

@@ -1,7 +1,7 @@
 import React from 'react';
 
 interface StatusCardProps {
-    connectionStatus: 'connected' | 'disconnected' | 'connecting' | 'error';
+    connectionStatus: 'connected' | 'disconnected' | 'connecting' | 'error' | 'authenticating';
     platform: string;
     printJobStatus?: string;
 }
@@ -15,6 +15,9 @@ const StatusCard: React.FC<StatusCardProps> = ({ connectionStatus, platform, pri
         statusClass = 'status-badge connected';
     } else if (connectionStatus === 'connecting') {
         statusText = 'Connecting';
+        statusClass = 'status-badge connecting';
+    } else if (connectionStatus === 'authenticating') {
+        statusText = 'Authenticating';
         statusClass = 'status-badge connecting';
     } else if (connectionStatus === 'error') {
         statusText = 'Error';
