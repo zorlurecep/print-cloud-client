@@ -13,6 +13,7 @@ use super::file_ops::{Base64DataUrl, ContentProvider};
 pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     match message.get("type").and_then(|v| v.as_str()) {
         Some("print_job") => handle_print_job(app, message).await,
+        Some("request_printers") => handle_request_printers(app).await,
         Some(msg_type) => {
             debug!("Ignoring unknown message type: {}", msg_type);
             Ok(())
@@ -54,6 +55,53 @@ async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result
 
     // Process the print job
     process_print_job(app, printer_location, Box::new(content_provider)).await
+}
+
+/// Handle printer list request from cloud service
+async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
+    debug!("Received request for printer list");
+
+    // Get the printer backend
+    let state = app.state::<AppState>();
+    let mode = state.get_printer_backend_mode().await;
+    let backend = super::printer::get_backend_for_mode(&mode);
+
+    // List printers from the backend
+    match backend.list_printers() {
+        Ok(printers) => {
+            // Convert to the format expected by cloud service
+            let printer_list: Vec<serde_json::Value> = printers
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "osId": p.name,
+                        "name": p.name,
+                        "driver": serde_json::Value::Null,
+                        "status": format!("{:?}", p.state),
+                        "isDefault": p.is_default
+                    })
+                })
+                .collect();
+
+            debug!("Found {} printers, sending to cloud service", printer_list.len());
+
+            // Send printer list back through WebSocket
+            let message = serde_json::json!({
+                "type": "printer_list",
+                "payload": {
+                    "printers": printer_list
+                }
+            });
+
+            state.connection.send_message(message.to_string()).await?;
+            info!("Printer list sent to cloud service");
+            Ok(())
+        }
+        Err(e) => {
+            error!("Failed to get printers: {}", e);
+            Err(format!("Failed to list printers: {}", e))
+        }
+    }
 }
 
 /// Process a print job: fetch content, save to file, and print

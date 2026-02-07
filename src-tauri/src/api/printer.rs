@@ -31,7 +31,7 @@ impl From<PrinterInfo> for PrinterResponse {
 }
 
 /// Helper function to get the appropriate backend based on current mode
-fn get_backend_for_mode(mode: &PrinterBackendMode) -> Box<dyn PrinterDiscovery> {
+pub fn get_backend_for_mode(mode: &PrinterBackendMode) -> Box<dyn PrinterDiscovery> {
     match mode {
         PrinterBackendMode::Mock => Box::new(crate::hardware::printer::backends::mock::MockBackend::new()),
         PrinterBackendMode::Platform => crate::hardware::printer::create_backend(),
@@ -104,4 +104,42 @@ pub async fn get_printer_backend_mode(state: State<'_, AppState>) -> Result<Stri
         }
     };
     Ok(mode_name.to_string())
+}
+
+#[tauri::command]
+pub async fn send_printers_to_cloud(state: State<'_, AppState>) -> Result<String, String> {
+    // Get the printer backend
+    let mode = state.get_printer_backend_mode().await;
+    let backend = get_backend_for_mode(&mode);
+
+    // List printers from the backend
+    match backend.list_printers() {
+        Ok(printers) => {
+            // Convert to the format expected by cloud service
+            let printer_list: Vec<serde_json::Value> = printers
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "osId": p.name,
+                        "name": p.name,
+                        "driver": serde_json::Value::Null,
+                        "status": format!("{:?}", p.state),
+                        "isDefault": p.is_default
+                    })
+                })
+                .collect();
+
+            // Send printer list through WebSocket
+            let message = serde_json::json!({
+                "type": "printer_list",
+                "payload": {
+                    "printers": printer_list
+                }
+            });
+
+            state.connection.send_message(message.to_string()).await?;
+            Ok(format!("Sent {} printers to cloud service", printer_list.len()))
+        }
+        Err(e) => Err(format!("Failed to list printers: {}", e)),
+    }
 }
