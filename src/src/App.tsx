@@ -116,7 +116,6 @@ function App() {
       console.log('Opening browser to http://localhost:4000');
       await open('http://localhost:4000');
       console.log('Browser opened successfully');
-
       // Start polling for token
       const token = await invoke<string>('poll_for_token', {
         maxAttempts: 30,  // 60 seconds / 2 seconds = 30 attempts

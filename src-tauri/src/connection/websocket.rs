@@ -7,11 +7,11 @@
 
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
-use tracing::{debug, error, info, trace};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tracing::{debug, error, info, trace};
 
 use super::traits::Connection;
 
@@ -95,8 +95,7 @@ impl Connection for WebSocketConnection {
                         trace!("Message content: {}", text);
 
                         // Parse message and delegate to API handler
-                        if let Ok(message_json) = serde_json::from_str::<serde_json::Value>(&text)
-                        {
+                        if let Ok(message_json) = serde_json::from_str::<serde_json::Value>(&text) {
                             let app_clone = app_handle.clone();
                             tauri::async_runtime::spawn(async move {
                                 if let Err(e) =
@@ -136,7 +135,6 @@ impl Connection for WebSocketConnection {
             let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(30));
             loop {
                 interval.tick().await;
-
                 let mut sender_guard = ws_sender_heartbeat.lock().await;
                 if let Some(ref mut sender) = *sender_guard {
                     let heartbeat_msg = r#"{"type":"heartbeat"}"#;
