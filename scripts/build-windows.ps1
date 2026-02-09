@@ -157,7 +157,7 @@ Set-Location ..
 
 Write-Host ""
 Write-Host "=== Building Tauri application ===" -ForegroundColor Cyan
-Set-Location src-tauri
+Push-Location src-tauri
 
 $BuildArgs = @()
 if ($BuildType -eq "debug") {
@@ -170,6 +170,8 @@ if ($NoBundle) {
 }
 
 cargo tauri build @BuildArgs
+
+Pop-Location
 
 Write-Host ""
 Write-Host "=== Build Complete ===" -ForegroundColor Green

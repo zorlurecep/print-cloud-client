@@ -140,20 +140,23 @@ if ($NeedsBuild) {
 
 Write-Host ""
 Write-Host "=== Starting application ===" -ForegroundColor Cyan
-Set-Location src-tauri
 
 $env:RUST_LOG = $LogLevel
 
 if ($BuildType -eq "debug") {
+    Push-Location src-tauri
     cargo tauri dev
+    Pop-Location
 } else {
     # For release builds, run the built executable
-    $exePath = ".\target\release\Print Cloud Client.exe"
+    $exePath = "src-tauri\target\release\Print Cloud Client.exe"
     if (Test-Path $exePath) {
         Write-Host "Launching release executable..." -ForegroundColor Green
         & $exePath
     } else {
         Write-Host "Release executable not found. Running tauri dev..." -ForegroundColor Yellow
+        Push-Location src-tauri
         cargo tauri dev
+        Pop-Location
     }
 }
