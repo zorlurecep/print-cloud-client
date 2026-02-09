@@ -9,6 +9,12 @@
     "devUrl": "http://localhost:5173",
     "frontendDist": "../src/dist"
   },
+  "bundle": {
+    "active": true,
+    "resources": [
+      "resources/*"
+    ]
+  },
   "app": {
     "withGlobalTauri": true,
     "windows": [
@@ -28,7 +34,9 @@
         {
           "identifier": "default",
           "description": "Default capability for Print Cloud Client",
-          "windows": ["main"],
+          "windows": [
+            "main"
+          ],
           "permissions": [
             "core:window:allow-inner-size",
             "core:window:allow-outer-size",

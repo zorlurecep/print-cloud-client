@@ -2,10 +2,27 @@
 //!
 //! These commands are exposed to the frontend via Tauri's IPC.
 
-use log::debug;
+use tracing::debug;
 use tauri::AppHandle;
 
 use crate::state::{AppState, ConnectionStatus};
+
+/// Get a unique machine identifier based on MAC address
+fn get_machine_id() -> String {
+    // Try to get the primary MAC address
+    match mac_address::get_mac_address() {
+        Ok(Some(addr)) => {
+            // Format: mac-AA:BB:CC:DD:EE:FF
+            format!("mac-{}", addr)
+        }
+        _ => {
+            // Fallback to hostname if MAC address unavailable
+            std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| "unknown-device".to_string())
+        }
+    }
+}
 
 #[tauri::command]
 pub async fn connect(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<String, String> {
@@ -54,7 +71,7 @@ pub async fn connect_with_token(
                     "deviceName": std::env::var("COMPUTERNAME")
                         .or_else(|_| std::env::var("HOSTNAME"))
                         .unwrap_or_else(|_| "Unknown".to_string()),
-                    "machineId": format!("tauri-{}", uuid::Uuid::new_v4())
+                    "machineId": get_machine_id()
                 }
             });
 
@@ -62,8 +79,49 @@ pub async fn connect_with_token(
                 .map_err(|e| format!("Failed to serialize auth message: {}", e))?;
 
             state.connection.send_message(auth_str).await?;
-            
+
             state.set_connection_status(ConnectionStatus::Connected).await;
+
+            // Send printer list after successful connection
+            let connection = state.connection.clone();
+            let mode = state.get_printer_backend_mode().await;
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
+                // Get the printer backend
+                let backend = crate::api::printer::get_backend_for_mode(&mode);
+
+                // List printers from the backend
+                if let Ok(printers) = backend.list_printers() {
+                    // Convert to the format expected by cloud service
+                    let printer_list: Vec<serde_json::Value> = printers
+                        .iter()
+                        .map(|p| {
+                            serde_json::json!({
+                                "osId": p.name,
+                                "name": p.name,
+                                "driver": serde_json::Value::Null,
+                                "status": format!("{:?}", p.state),
+                                "isDefault": p.is_default
+                            })
+                        })
+                        .collect();
+
+                    // Send printer list through WebSocket
+                    let message = serde_json::json!({
+                        "type": "printer_list",
+                        "payload": {
+                            "printers": printer_list
+                        }
+                    });
+
+                    if let Err(e) = connection.send_message(message.to_string()).await {
+                        tracing::warn!("Failed to send printer list after connection: {}", e);
+                    } else {
+                        tracing::info!("Printer list sent to cloud service after connection");
+                    }
+                }
+            });
+
             Ok("Connected with authentication".to_string())
         }
         Err(e) => {
@@ -91,7 +149,7 @@ pub async fn poll_for_token(
     // Start auth bridge server in background
     tokio::spawn(async move {
         if let Err(e) = auth_bridge::start_auth_bridge_server(token_store_clone).await {
-            log::error!("Auth bridge server error: {}", e);
+            tracing::error!("Auth bridge server error: {}", e);
         }
     });
 

@@ -2,14 +2,16 @@
 //!
 //! Implements the Connection trait using WebSocket protocol.
 //! Uses tokio-tungstenite for async WebSocket communication.
+//!
+//! This module handles the transport layer only. Message handling is delegated to the API layer.
 
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
-use log::{debug, error, info, trace};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tracing::{debug, error, info, trace};
 
 use super::traits::Connection;
 
@@ -56,7 +58,10 @@ impl Connection for WebSocketConnection {
         let ws_stream = match connect_async(url).await {
             Ok((stream, response)) => {
                 info!("WebSocket connected successfully");
-                debug!("WebSocket handshake response status: {:?}", response.status());
+                debug!(
+                    "WebSocket handshake response status: {:?}",
+                    response.status()
+                );
                 trace!("WebSocket handshake headers: {:?}", response.headers());
                 stream
             }
@@ -88,6 +93,21 @@ impl Connection for WebSocketConnection {
                     Ok(Message::Text(text)) => {
                         debug!("Received message from server");
                         trace!("Message content: {}", text);
+
+                        // Parse message and delegate to API handler
+                        if let Ok(message_json) = serde_json::from_str::<serde_json::Value>(&text) {
+                            let app_clone = app_handle.clone();
+                            tauri::async_runtime::spawn(async move {
+                                if let Err(e) =
+                                    crate::api::messages::handle_message(&app_clone, message_json)
+                                        .await
+                                {
+                                    error!("Failed to handle message: {}", e);
+                                }
+                            });
+                        }
+
+                        // Emit message to frontend for logging/UI
                         let _ = app_handle.emit("ws-message", text);
                     }
                     Ok(Message::Close(_)) => {
@@ -115,7 +135,6 @@ impl Connection for WebSocketConnection {
             let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(30));
             loop {
                 interval.tick().await;
-                
                 let mut sender_guard = ws_sender_heartbeat.lock().await;
                 if let Some(ref mut sender) = *sender_guard {
                     let heartbeat_msg = r#"{"type":"heartbeat"}"#;

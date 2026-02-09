@@ -1,0 +1,66 @@
+//! File Operations Module
+//!
+//! Handles fetching document content from various sources (base64 data URLs, HTTP, FTP, etc.)
+//! Uses a trait-based approach for extensibility.
+
+use async_trait::async_trait;
+
+/// Trait for content providers that can fetch document content from various sources
+#[async_trait]
+pub trait ContentProvider: Send + Sync {
+    /// Fetch the content from the source
+    async fn fetch_content(&self) -> Result<Vec<u8>, String>;
+
+    /// Get the MIME type of the content
+    fn content_type(&self) -> &str;
+}
+
+/// Base64 data URL content provider
+/// Handles content embedded in data URLs (e.g., data:application/pdf;base64,...)
+pub struct Base64DataUrl {
+    content_url: String,
+}
+
+impl Base64DataUrl {
+    /// Create a new Base64DataUrl provider from a data URL string
+    pub fn new(content_url: String) -> Result<Self, String> {
+        if !content_url.starts_with("data:") {
+            return Err("Invalid data URL: must start with 'data:'".to_string());
+        }
+        Ok(Self { content_url })
+    }
+
+    /// Create a Base64DataUrl from a PDF data URL string
+    pub fn from_pdf(content_url: String) -> Result<Self, String> {
+        // Validate it starts with the correct prefix
+        if !content_url.starts_with("data:application/pdf;base64,") {
+            return Err(
+                "Invalid PDF data URL: must start with 'data:application/pdf;base64,'".to_string(),
+            );
+        }
+        Ok(Self { content_url })
+    }
+}
+
+#[async_trait]
+impl ContentProvider for Base64DataUrl {
+    async fn fetch_content(&self) -> Result<Vec<u8>, String> {
+        use base64::Engine;
+
+        // Extract base64 content from data URL
+        let base64_content = self
+            .content_url
+            .strip_prefix("data:application/pdf;base64,")
+            .ok_or_else(|| "Invalid data URL format".to_string())?;
+
+        // Decode base64
+        let engine = base64::engine::general_purpose::STANDARD;
+        engine
+            .decode(base64_content)
+            .map_err(|e| format!("Failed to decode base64 content: {}", e))
+    }
+
+    fn content_type(&self) -> &str {
+        "application/pdf"
+    }
+}

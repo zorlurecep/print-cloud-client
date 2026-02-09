@@ -11,7 +11,16 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::connection::Connection;
-use crate::hardware::PrinterMonitor;
+use crate::hardware::printer::PrinterMonitor;
+
+/// Backend mode for printer operations
+#[derive(Debug, Clone, PartialEq)]
+pub enum PrinterBackendMode {
+    /// Use the platform-specific backend (macOS, Windows, etc.)
+    Platform,
+    /// Use the mock backend for testing
+    Mock,
+}
 
 /// Connection status state machine.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +82,9 @@ pub struct AppState {
 
     /// Printer monitor for detecting printer changes
     pub printer_monitor: PrinterMonitor,
+
+    /// Current printer backend mode (platform or mock)
+    pub printer_backend_mode: RwLock<PrinterBackendMode>,
 }
 
 impl AppState {
@@ -83,7 +95,8 @@ impl AppState {
             connection_status: RwLock::new(ConnectionStatus::default()),
             auth_token: RwLock::new(None),
             config: RwLock::new(AppConfig::default()),
-            printer_monitor: PrinterMonitor::new(),
+            printer_monitor: PrinterMonitor::new(crate::hardware::printer::create_backend()),
+            printer_backend_mode: RwLock::new(PrinterBackendMode::Platform),
         }
     }
 
@@ -94,7 +107,8 @@ impl AppState {
             connection_status: RwLock::new(ConnectionStatus::default()),
             auth_token: RwLock::new(None),
             config: RwLock::new(config),
-            printer_monitor: PrinterMonitor::new(),
+            printer_monitor: PrinterMonitor::new(crate::hardware::printer::create_backend()),
+            printer_backend_mode: RwLock::new(PrinterBackendMode::Platform),
         }
     }
 
@@ -123,5 +137,20 @@ impl AppState {
     /// Get the server URL from config.
     pub async fn get_server_url(&self) -> String {
         self.config.read().await.server_url.clone()
+    }
+
+    /// Toggle the printer backend mode between Platform and Mock.
+    pub async fn toggle_printer_backend(&self) -> PrinterBackendMode {
+        let mut mode = self.printer_backend_mode.write().await;
+        *mode = match *mode {
+            PrinterBackendMode::Platform => PrinterBackendMode::Mock,
+            PrinterBackendMode::Mock => PrinterBackendMode::Platform,
+        };
+        mode.clone()
+    }
+
+    /// Get the current printer backend mode.
+    pub async fn get_printer_backend_mode(&self) -> PrinterBackendMode {
+        self.printer_backend_mode.read().await.clone()
     }
 }

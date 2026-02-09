@@ -4,6 +4,58 @@ $ErrorActionPreference = "Stop"
 Write-Host "=== Print Cloud Client - Windows Build Script ===" -ForegroundColor Cyan
 Write-Host ""
 
+# Parse command line arguments
+$BuildType = "release"
+$NoBundle = $true
+
+$i = 0
+while ($i -lt $args.Count) {
+    $arg = $args[$i]
+
+    switch -Regex ($arg) {
+        "^(-d|--debug)$" {
+            $BuildType = "debug"
+        }
+        "^(-r|--release)$" {
+            $BuildType = "release"
+        }
+        "^(-b|--bundle)$" {
+            $NoBundle = $false
+        }
+        "^(-h|--help)$" {
+            Write-Host "Usage: .\build-windows.ps1 [OPTIONS]"
+            Write-Host ""
+            Write-Host "Options:"
+            Write-Host "  -d, --debug      Build in debug mode"
+            Write-Host "  -r, --release    Build in release mode (default)"
+            Write-Host "  -b, --bundle     Create app bundle/installers (default: disabled)"
+            Write-Host "  -h, --help       Show this help message"
+            Write-Host ""
+            Write-Host "Examples:"
+            Write-Host "  .\build-windows.ps1              # Release build without bundle"
+            Write-Host "  .\build-windows.ps1 -d           # Debug build without bundle"
+            Write-Host "  .\build-windows.ps1 -b           # Release build with bundle"
+            Write-Host "  .\build-windows.ps1 -d -b        # Debug build with bundle"
+            exit 0
+        }
+        default {
+            Write-Host "Unknown option: $_" -ForegroundColor Red
+            Write-Host "Usage: .\build-windows.ps1 [-d|--debug] [-r|--release] [-b|--bundle] [-h|--help]" -ForegroundColor Red
+            exit 1
+        }
+    }
+
+    $i++
+}
+
+Write-Host "Build Type: $BuildType" -ForegroundColor Green
+if ($NoBundle) {
+    Write-Host "Bundling: disabled (default)" -ForegroundColor Green
+} else {
+    Write-Host "Bundling: enabled" -ForegroundColor Green
+}
+Write-Host ""
+
 # Check if running on Windows
 if ($env:OS -ne "Windows_NT") {
     Write-Host "Error: This script must be run on Windows" -ForegroundColor Red
@@ -105,33 +157,41 @@ Set-Location ..
 
 Write-Host ""
 Write-Host "=== Building Tauri application ===" -ForegroundColor Cyan
-Set-Location src-tauri
-cargo tauri build
+Push-Location src-tauri
+
+$BuildArgs = @()
+if ($BuildType -eq "debug") {
+    $BuildArgs += "--debug"
+}
+
+if ($NoBundle) {
+    # Use --no-bundle flag to skip bundling entirely
+    $BuildArgs += "--no-bundle"
+}
+
+cargo tauri build @BuildArgs
+
+Pop-Location
 
 Write-Host ""
 Write-Host "=== Build Complete ===" -ForegroundColor Green
 Write-Host ""
-Write-Host "Build artifacts location:"
-Write-Host "  - Executable: src-tauri\target\release\Print Cloud Client.exe"
-Write-Host "  - MSI Installer: src-tauri\target\release\bundle\msi\"
-Write-Host "  - NSIS Installer: src-tauri\target\release\bundle\nsis\"
-Write-Host ""
 
-# Copy to release folder for consistency
-Set-Location $ProjectRoot
-if (-not (Test-Path "release")) {
-    New-Item -ItemType Directory -Path "release" | Out-Null
-}
-
-$exePath = "src-tauri\target\release\Print Cloud Client.exe"
-if (Test-Path $exePath) {
-    Copy-Item $exePath -Destination "release\" -Force
-    Write-Host "Executable copied to: release\Print Cloud Client.exe" -ForegroundColor Green
-}
-
-# Also copy the MSI if it exists
-$msiPath = Get-ChildItem -Path "src-tauri\target\release\bundle\msi\*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($msiPath) {
-    Copy-Item $msiPath.FullName -Destination "release\" -Force
-    Write-Host "MSI copied to: release\$($msiPath.Name)" -ForegroundColor Green
+if ($NoBundle) {
+    Write-Host "Binary location:"
+    if ($BuildType -eq "debug") {
+        Write-Host "  - Executable: src-tauri\target\debug\Print Cloud Client.exe"
+    } else {
+        Write-Host "  - Executable: src-tauri\target\release\Print Cloud Client.exe"
+    }
+} else {
+    Write-Host "Build artifacts location:"
+    if ($BuildType -eq "debug") {
+        Write-Host "  - Executable: src-tauri\target\debug\Print Cloud Client.exe"
+        Write-Host "  - Debug symbols: src-tauri\target\debug\"
+    } else {
+        Write-Host "  - Executable: src-tauri\target\release\Print Cloud Client.exe"
+        Write-Host "  - MSI Installer: src-tauri\target\release\bundle\msi\"
+        Write-Host "  - NSIS Installer: src-tauri\target\release\bundle\nsis\"
+    }
 }

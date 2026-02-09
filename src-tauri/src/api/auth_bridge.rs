@@ -10,7 +10,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use log::{debug, info};
+use tracing::{debug, info};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -54,7 +54,7 @@ pub async fn start_auth_bridge_server(
         .layer(cors)
         .with_state(state);
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], 34521)); // Random high port
+    let addr = SocketAddr::from(([0, 0, 0, 0], 34521));
     info!("Auth bridge server starting on {}", addr);
 
     let listener = tokio::net::TcpListener::bind(addr).await?;

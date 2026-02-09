@@ -11,7 +11,12 @@
       "WebFetch(domain:docs.rs)",
       "Bash(cargo doc:*)",
       "Bash(grep:*)",
-      "Bash(cargo build:*)"
+      "Bash(cargo build:*)",
+      "Bash(npx tsc:*)",
+      "Bash(chmod:*)",
+      "Bash(./scripts/build-macos.sh:*)",
+      "Bash(timeout:*)",
+      "Bash(./scripts/run-macos.sh:*)"
     ]
   }
 }
