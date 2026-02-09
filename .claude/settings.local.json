@@ -12,7 +12,9 @@
       "Bash(cargo doc:*)",
       "Bash(grep:*)",
       "Bash(cargo build:*)",
-      "Bash(npx tsc:*)"
+      "Bash(npx tsc:*)",
+      "Bash(chmod:*)",
+      "Bash(./scripts/build-macos.sh:*)"
     ]
   }
 }
