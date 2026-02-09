@@ -28,7 +28,7 @@ struct Args {
 
 fn main() {
     let args = Args::parse();
-    let log_level: log::LevelFilter = args.log_level.into();
+    let log_level: String = args.log_level.into();
 
     print_cloud_client::run(log_level);
 }

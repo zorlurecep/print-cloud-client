@@ -17,10 +17,10 @@ pub mod state;
 use std::sync::Arc;
 
 use connection::WebSocketConnection;
-use log::{debug, error, info, trace};
 use state::AppState;
 use tauri::Manager;
-use tauri_plugin_log::{Target, TargetKind};
+use tracing::{debug, error, info, trace};
+use tracing_subscriber::EnvFilter;
 
 /// Log level configuration for the application.
 #[derive(Debug, Clone, clap::ValueEnum)]
@@ -32,33 +32,37 @@ pub enum LogLevel {
     Error,
 }
 
-impl From<LogLevel> for log::LevelFilter {
+impl From<LogLevel> for String {
     fn from(level: LogLevel) -> Self {
         match level {
-            LogLevel::Trace => log::LevelFilter::Trace,
-            LogLevel::Debug => log::LevelFilter::Debug,
-            LogLevel::Info => log::LevelFilter::Info,
-            LogLevel::Warn => log::LevelFilter::Warn,
-            LogLevel::Error => log::LevelFilter::Error,
+            LogLevel::Trace => "trace".to_string(),
+            LogLevel::Debug => "debug".to_string(),
+            LogLevel::Info => "info".to_string(),
+            LogLevel::Warn => "warn".to_string(),
+            LogLevel::Error => "error".to_string(),
         }
     }
 }
 
 /// Run the Tauri application with the specified log level.
-pub fn run(log_level: log::LevelFilter) {
+pub fn run(log_level_arg: String) {
+    // Initialize tracing subscriber with env-filter
+    // Build filter string with base level and specific overrides for noisy crates
+    let filter_str = format!(
+        "{},tungstenite=info,tokio_tungstenite=info",
+        log_level_arg
+    );
+
+    let env_filter = EnvFilter::try_from_default_env()
+        .or_else(|_| EnvFilter::try_new(&filter_str))
+        .unwrap_or_else(|_| EnvFilter::new("info,tungstenite=info,tokio_tungstenite=info"));
+
+    tracing_subscriber::fmt()
+        .with_env_filter(env_filter)
+        .init();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        .plugin(
-            tauri_plugin_log::Builder::new()
-                .level(log_level)
-                .level_for("tungstenite", log::LevelFilter::Info)
-                .level_for("tokio_tungstenite", log::LevelFilter::Info)
-                .targets([
-                    Target::new(TargetKind::Stdout),
-                    Target::new(TargetKind::Webview),
-                ])
-                .build(),
-        )
         .manage(AppState::new(Arc::new(WebSocketConnection::new())))
         .invoke_handler(tauri::generate_handler![
             // API commands
@@ -81,10 +85,7 @@ pub fn run(log_level: log::LevelFilter) {
         .setup(move |app| {
             trace!("Trace level logging enabled");
             debug!("Debug level logging enabled");
-            info!(
-                "Print Cloud Client starting with log level: {:?}",
-                log_level
-            );
+            info!("Print Cloud Client starting with log level: {}", log_level_arg);
 
             // Start the printer monitor
             let app_handle = app.handle().clone();

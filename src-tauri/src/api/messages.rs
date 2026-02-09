@@ -4,7 +4,7 @@
 //! Routes messages to appropriate handlers based on message type.
 
 use crate::state::AppState;
-use log::{debug, error, info};
+use tracing::{debug, error, info};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::file_ops::{Base64DataUrl, ContentProvider};

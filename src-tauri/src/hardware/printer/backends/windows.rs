@@ -6,6 +6,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
+use tracing::{debug, error, info, warn};
 use windows::core::PCWSTR;
 use windows::Win32::{
     Foundation::*,
@@ -17,6 +18,7 @@ pub struct WindowsBackend;
 
 impl WindowsBackend {
     pub fn new() -> Self {
+        info!("[Windows] Windows printer backend initialized");
         Self
     }
 
@@ -53,6 +55,7 @@ impl WindowsBackend {
     }
 
     fn list_local_printers() -> Result<Vec<PrinterInfo>> {
+        debug!("[Windows] Listing printers via Windows API");
         let mut printers = Vec::new();
 
         unsafe {
@@ -70,6 +73,7 @@ impl WindowsBackend {
             );
 
             if bytes_needed == 0 {
+                debug!("[Windows] No printers found");
                 return Ok(printers);
             }
 
@@ -85,6 +89,7 @@ impl WindowsBackend {
             );
 
             if !result.is_ok() {
+                error!("[Windows] Failed to enumerate printers");
                 return Err(PrinterError::Platform(
                     "Failed to enumerate printers".into(),
                 ));
@@ -127,11 +132,16 @@ impl WindowsBackend {
 
                 let mut options = HashMap::new();
                 if !location.is_empty() {
-                    options.insert("location".to_string(), location);
+                    options.insert("location".to_string(), location.clone());
                 }
                 if !comment.is_empty() {
-                    options.insert("comment".to_string(), comment);
+                    options.insert("comment".to_string(), comment.clone());
                 }
+
+                debug!(
+                    "[Windows] Found printer: {} (status: {}, driver: {})",
+                    name, message, driver
+                );
 
                 printers.push(PrinterInfo {
                     name,
@@ -150,37 +160,61 @@ impl WindowsBackend {
             }
         }
 
+        info!("[Windows] Found {} printers", printers.len());
         Ok(printers)
     }
 
     fn printer_exists(printer_id: &str) -> bool {
-        Self::list_local_printers()
+        let exists = Self::list_local_printers()
             .ok()
             .map(|printers| {
                 printers
                     .iter()
                     .any(|p| p.id() == printer_id || p.name == printer_id)
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+
+        if exists {
+            debug!("[Windows] Printer exists: {}", printer_id);
+        } else {
+            warn!("[Windows] Printer not found: {}", printer_id);
+        }
+
+        exists
     }
 }
 
 impl PrinterDiscovery for WindowsBackend {
     fn list_printers(&self) -> Result<Vec<PrinterInfo>> {
+        debug!("[Windows] list_printers() called");
         Self::list_local_printers()
     }
 
     fn find_by_name(&self, name: &str) -> Result<Option<PrinterInfo>> {
-        Ok(Self::list_local_printers()?
+        debug!("[Windows] find_by_name() called: {}", name);
+        let result = Self::list_local_printers()?
             .into_iter()
-            .find(|p| p.name == name))
+            .find(|p| p.name == name);
+
+        if result.is_some() {
+            debug!("[Windows] Printer found by name: {}", name);
+        } else {
+            warn!("[Windows] Printer not found by name: {}", name);
+        }
+
+        Ok(result)
     }
 }
 
 impl PrinterOperations for WindowsBackend {
     fn print_file(&self, printer_id: &str, pdf_path: &Path) -> Result<JobId> {
+        info!("[Windows] print_file() called");
+        info!("[Windows]   Printer: {}", printer_id);
+        info!("[Windows]   File: {}", pdf_path.display());
+
         // Validate file exists
         if !pdf_path.exists() {
+            error!("[Windows] File not found: {}", pdf_path.display());
             return Err(PrinterError::Io(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!("File not found: {}", pdf_path.display()),
@@ -189,24 +223,35 @@ impl PrinterOperations for WindowsBackend {
 
         // Validate printer exists
         if !Self::printer_exists(printer_id) {
+            error!("[Windows] Printer not found: {}", printer_id);
             return Err(PrinterError::NotFound(printer_id.to_string()));
         }
 
         // Initialize pdfium
+        debug!("[Windows] Initializing PDFium");
         let pdfium = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name())
             .or_else(|_| Pdfium::bind_to_system_library())
-            .map_err(|e| PrinterError::Platform(format!("Pdfium init failed: {:?}", e)))?;
+            .map_err(|e| {
+                error!("[Windows] PDFium initialization failed: {:?}", e);
+                PrinterError::Platform(format!("Pdfium init failed: {:?}", e))
+            })?;
 
         let pdfium = Pdfium::new(pdfium);
 
         // Load PDF
+        debug!("[Windows] Loading PDF file");
         let document = pdfium
             .load_pdf_from_file(pdf_path, None)
-            .map_err(|e| PrinterError::Platform(format!("Failed to load PDF: {:?}", e)))?;
+            .map_err(|e| {
+                error!("[Windows] Failed to load PDF: {:?}", e);
+                PrinterError::Platform(format!("Failed to load PDF: {:?}", e))
+            })?;
 
         let page_count = document.pages().len();
+        info!("[Windows] PDF loaded: {} pages", page_count);
 
         // Open printer and create DC
+        debug!("[Windows] Opening printer handle");
         let (h_printer, h_dc) = unsafe {
             let printer_name_wide: Vec<u16> = printer_id
                 .encode_utf16()
@@ -217,12 +262,15 @@ impl PrinterOperations for WindowsBackend {
             let result = OpenPrinterW(PCWSTR(printer_name_wide.as_ptr()), &mut h_printer, None);
 
             if !result.is_ok() {
+                error!("[Windows] Failed to open printer");
                 return Err(PrinterError::NotFound(printer_id.to_string()));
             }
 
+            debug!("[Windows] Creating device context");
             let h_dc = CreateDCW(None, PCWSTR(printer_name_wide.as_ptr()), None, None);
 
             if h_dc.is_invalid() {
+                error!("[Windows] Failed to create device context");
                 let _ = ClosePrinter(h_printer);
                 return Err(PrinterError::Platform("Failed to create DC".into()));
             }
@@ -237,8 +285,13 @@ impl PrinterOperations for WindowsBackend {
                 GetDeviceCaps(Some(h_dc), VERTRES),
             )
         };
+        debug!(
+            "[Windows] Printer capabilities: {}x{} pixels",
+            width, height
+        );
 
         // Start print job
+        debug!("[Windows] Starting print job");
         let job_id = unsafe {
             let doc_name = pdf_path
                 .file_name()
@@ -258,26 +311,32 @@ impl PrinterOperations for WindowsBackend {
 
             let job_id = StartDocW(h_dc, &doc_info);
             if job_id <= 0 {
+                error!("[Windows] Failed to start print job");
                 let _ = DeleteDC(h_dc);
                 let _ = ClosePrinter(h_printer);
                 return Err(PrinterError::PrintFailed("Failed to start document".into()));
             }
 
+            info!("[Windows] Print job started. Job ID: {}", job_id);
             job_id
         };
 
         // Print each page
+        debug!("[Windows] Rendering and printing {} pages", page_count);
         let mut success = true;
         for page_index in 0..page_count {
             let result = (|| unsafe {
                 let page = document.pages().get(page_index).map_err(|e| {
+                    error!("[Windows] Failed to get page {}: {:?}", page_index, e);
                     PrinterError::Platform(format!("Failed to get page {}: {:?}", page_index, e))
                 })?;
 
                 if StartPage(h_dc) <= 0 {
+                    error!("[Windows] Failed to start page {}", page_index);
                     return Err(PrinterError::Platform("Failed to start page".into()));
                 }
 
+                debug!("[Windows] Rendering page {}", page_index);
                 let bitmap = page
                     .render_with_config(
                         &PdfRenderConfig::new()
@@ -286,6 +345,7 @@ impl PrinterOperations for WindowsBackend {
                             .rotate_if_landscape(PdfPageRenderRotation::None, false),
                     )
                     .map_err(|e| {
+                        error!("[Windows] Failed to render page {}: {:?}", page_index, e);
                         PrinterError::Platform(format!("Failed to render page: {:?}", e))
                     })?;
 
@@ -327,17 +387,21 @@ impl PrinterOperations for WindowsBackend {
                 );
 
                 if result == 0 {
+                    error!("[Windows] Failed to paint bitmap for page {}", page_index);
                     return Err(PrinterError::Platform("Failed to paint bitmap".into()));
                 }
 
                 if EndPage(h_dc) <= 0 {
+                    error!("[Windows] Failed to end page {}", page_index);
                     return Err(PrinterError::Platform("Failed to end page".into()));
                 }
 
+                debug!("[Windows] Page {} printed successfully", page_index);
                 Ok(())
             })();
 
             if result.is_err() {
+                error!("[Windows] Error printing page {}", page_index);
                 success = false;
                 break;
             }
@@ -346,12 +410,15 @@ impl PrinterOperations for WindowsBackend {
         // End or abort
         unsafe {
             if success {
+                debug!("[Windows] Finalizing print job");
                 if EndDoc(h_dc) <= 0 {
+                    error!("[Windows] Failed to end document");
                     let _ = DeleteDC(h_dc);
                     let _ = ClosePrinter(h_printer);
                     return Err(PrinterError::PrintFailed("Failed to end document".into()));
                 }
             } else {
+                warn!("[Windows] Aborting print job due to page rendering errors");
                 let _ = AbortDoc(h_dc);
             }
 
@@ -360,11 +427,13 @@ impl PrinterOperations for WindowsBackend {
         }
 
         if !success {
+            error!("[Windows] Print job failed: one or more pages could not be printed");
             return Err(PrinterError::PrintFailed(
                 "Failed to print one or more pages".into(),
             ));
         }
 
+        info!("[Windows] Print job completed successfully. Job ID: {}", job_id);
         Ok(JobId::new(job_id.to_string()))
     }
 }

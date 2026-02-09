@@ -6,6 +6,7 @@ use crate::hardware::printer::{
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
+use tracing::{info, warn};
 
 /// Counter for generating unique job IDs
 static JOB_COUNTER: AtomicU32 = AtomicU32::new(1000);
@@ -18,7 +19,7 @@ pub struct MockBackend;
 
 impl MockBackend {
     pub fn new() -> Self {
-        log::info!("[MockBackend] Mock printer backend initialized");
+        info!("[MockBackend] Mock printer backend initialized");
         Self
     }
 
@@ -111,13 +112,13 @@ impl MockBackend {
 
 impl PrinterDiscovery for MockBackend {
     fn list_printers(&self) -> Result<Vec<PrinterInfo>> {
-        log::info!("[MockBackend] list_printers() called");
+        info!("[MockBackend] list_printers() called");
 
         let printers = Self::get_mock_printers();
 
-        log::info!("[MockBackend] Returning {} mock printers", printers.len());
+        info!("[MockBackend] Returning {} mock printers", printers.len());
         for printer in &printers {
-            log::info!(
+            info!(
                 "[MockBackend]   - {} (uuid: {}, state: {:?})",
                 printer.name,
                 printer.uuid.as_ref().unwrap_or(&"none".to_string()),
@@ -129,21 +130,21 @@ impl PrinterDiscovery for MockBackend {
     }
 
     fn find_by_name(&self, name: &str) -> Result<Option<PrinterInfo>> {
-        log::info!("[MockBackend] find_by_name() called: {}", name);
+        info!("[MockBackend] find_by_name() called: {}", name);
 
         let printers = Self::get_mock_printers();
         let found = printers.into_iter().find(|p| p.name == name);
 
         match &found {
             Some(printer) => {
-                log::info!(
+                info!(
                     "[MockBackend] Found printer: {} (uuid: {})",
                     printer.name,
                     printer.uuid.as_ref().unwrap_or(&"none".to_string())
                 );
             }
             None => {
-                log::info!("[MockBackend] Printer not found: {}", name);
+                info!("[MockBackend] Printer not found: {}", name);
             }
         }
 
@@ -153,9 +154,9 @@ impl PrinterDiscovery for MockBackend {
 
 impl PrinterOperations for MockBackend {
     fn print_file(&self, printer_id: &str, pdf_path: &Path) -> Result<JobId> {
-        log::info!("[MockBackend] print_file() called");
-        log::info!("[MockBackend]   Printer ID: {}", printer_id);
-        log::info!("[MockBackend]   PDF Path: {}", pdf_path.display());
+        info!("[MockBackend] print_file() called");
+        info!("[MockBackend]   Printer ID: {}", printer_id);
+        info!("[MockBackend]   PDF Path: {}", pdf_path.display());
 
         // Check if printer exists
         let printers = Self::get_mock_printers();
@@ -163,14 +164,14 @@ impl PrinterOperations for MockBackend {
             .iter()
             .find(|p| p.id() == printer_id || p.name == printer_id)
             .ok_or_else(|| {
-                log::warn!("[MockBackend] Printer not found: {}", printer_id);
+                warn!("[MockBackend] Printer not found: {}", printer_id);
                 PrinterError::NotFound(printer_id.to_string())
             })?;
 
         // Simulate different behaviors based on printer state
         match printer.state {
             PrinterState::Stopped => {
-                log::warn!(
+                warn!(
                     "[MockBackend] Print failed: Printer '{}' is stopped: {}",
                     printer.name,
                     printer.state_message
@@ -181,7 +182,7 @@ impl PrinterOperations for MockBackend {
                 )));
             }
             PrinterState::Unknown => {
-                log::warn!(
+                warn!(
                     "[MockBackend] Print failed: Printer '{}' is in unknown state",
                     printer.name
                 );
@@ -193,7 +194,7 @@ impl PrinterOperations for MockBackend {
         }
 
         if !printer.is_accepting_jobs {
-            log::warn!(
+            warn!(
                 "[MockBackend] Print failed: Printer '{}' is not accepting jobs",
                 printer.name
             );
@@ -206,7 +207,7 @@ impl PrinterOperations for MockBackend {
         let job_id = JOB_COUNTER.fetch_add(1, Ordering::SeqCst);
         let job_id = JobId::new(format!("mock-job-{}", job_id));
 
-        log::info!("[MockBackend] Print job accepted. Job ID: {}", job_id);
+        info!("[MockBackend] Print job accepted. Job ID: {}", job_id);
 
         Ok(job_id)
     }

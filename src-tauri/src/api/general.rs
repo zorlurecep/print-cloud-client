@@ -1,5 +1,5 @@
 use chrono::Local;
-use log::info;
+use tracing::info;
 
 #[tauri::command]
 pub fn greet(name: &str) -> String {

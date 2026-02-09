@@ -2,7 +2,7 @@
 //!
 //! These commands are exposed to the frontend via Tauri's IPC.
 
-use log::debug;
+use tracing::debug;
 use tauri::AppHandle;
 
 use crate::state::{AppState, ConnectionStatus};
@@ -115,9 +115,9 @@ pub async fn connect_with_token(
                     });
 
                     if let Err(e) = connection.send_message(message.to_string()).await {
-                        log::warn!("Failed to send printer list after connection: {}", e);
+                        tracing::warn!("Failed to send printer list after connection: {}", e);
                     } else {
-                        log::info!("Printer list sent to cloud service after connection");
+                        tracing::info!("Printer list sent to cloud service after connection");
                     }
                 }
             });
@@ -149,7 +149,7 @@ pub async fn poll_for_token(
     // Start auth bridge server in background
     tokio::spawn(async move {
         if let Err(e) = auth_bridge::start_auth_bridge_server(token_store_clone).await {
-            log::error!("Auth bridge server error: {}", e);
+            tracing::error!("Auth bridge server error: {}", e);
         }
     });
 

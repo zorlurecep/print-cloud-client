@@ -9,15 +9,18 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::path::Path;
 use std::ptr;
+use tracing::{debug, error, info, warn};
 
 pub struct MacOSBackend;
 
 impl MacOSBackend {
     pub fn new() -> Self {
+        info!("[MacOS] MacOS printer backend initialized");
         Self
     }
 
     fn list_local_printers() -> Result<Vec<PrinterInfo>> {
+        debug!("[MacOS] Listing local printers via CUPS");
         let mut printers: Vec<PrinterInfo> = Vec::new();
 
         enum_destinations(
@@ -33,44 +36,75 @@ impl MacOSBackend {
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
 
+                debug!(
+                    "[MacOS] Found printer: {} (default: {})",
+                    dest.name, dest.is_default
+                );
                 printers.push(PrinterInfo::new(dest.name.clone(), dest.is_default, opts));
                 true
             },
             &mut printers,
         )
-        .map_err(|e| PrinterError::Platform(format!("CUPS error: {:?}", e)))?;
+        .map_err(|e| {
+            error!("[MacOS] CUPS enumeration failed: {:?}", e);
+            PrinterError::Platform(format!("CUPS error: {:?}", e))
+        })?;
 
+        info!("[MacOS] Found {} local printers", printers.len());
         Ok(printers)
     }
 
     fn printer_exists(printer_id: &str) -> bool {
-        Self::list_local_printers()
+        let exists = Self::list_local_printers()
             .ok()
             .map(|printers| {
                 printers
                     .iter()
                     .any(|p| p.id() == printer_id || p.name == printer_id)
             })
-            .unwrap_or(false)
+            .unwrap_or(false);
+
+        if exists {
+            debug!("[MacOS] Printer exists: {}", printer_id);
+        } else {
+            warn!("[MacOS] Printer not found: {}", printer_id);
+        }
+
+        exists
     }
 }
 
 impl PrinterDiscovery for MacOSBackend {
     fn list_printers(&self) -> Result<Vec<PrinterInfo>> {
+        debug!("[MacOS] list_printers() called");
         Self::list_local_printers()
     }
 
     fn find_by_name(&self, name: &str) -> Result<Option<PrinterInfo>> {
-        Ok(Self::list_local_printers()?
+        debug!("[MacOS] find_by_name() called: {}", name);
+        let result = Self::list_local_printers()?
             .into_iter()
-            .find(|p| p.name == name))
+            .find(|p| p.name == name);
+
+        if result.is_some() {
+            debug!("[MacOS] Printer found by name: {}", name);
+        } else {
+            warn!("[MacOS] Printer not found by name: {}", name);
+        }
+
+        Ok(result)
     }
 }
 
 impl PrinterOperations for MacOSBackend {
     fn print_file(&self, printer_id: &str, pdf_path: &Path) -> Result<JobId> {
+        info!("[MacOS] print_file() called");
+        info!("[MacOS]   Printer: {}", printer_id);
+        info!("[MacOS]   File: {}", pdf_path.display());
+
         // Validate file
         if !pdf_path.exists() {
+            error!("[MacOS] File not found: {}", pdf_path.display());
             return Err(PrinterError::Io(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 format!("File not found: {}", pdf_path.display()),
@@ -79,6 +113,7 @@ impl PrinterOperations for MacOSBackend {
 
         // Validate printer exists
         if !Self::printer_exists(printer_id) {
+            error!("[MacOS] Printer not found: {}", printer_id);
             return Err(PrinterError::NotFound(printer_id.to_string()));
         }
 
@@ -99,6 +134,8 @@ impl PrinterOperations for MacOSBackend {
         let title_cstr = CString::new(title)
             .map_err(|_| PrinterError::InvalidConfig("Invalid job title".into()))?;
 
+        debug!("[MacOS] Sending print job to CUPS: {}", title);
+
         // Print via CUPS
         unsafe {
             let job_id = cups_rs::bindings::cupsPrintFile(
@@ -118,9 +155,11 @@ impl PrinterOperations for MacOSBackend {
                 } else {
                     "Unknown CUPS error".to_string()
                 };
+                error!("[MacOS] Print failed: {}", error_msg);
                 return Err(PrinterError::PrintFailed(error_msg));
             }
 
+            info!("[MacOS] Print job accepted. Job ID: {}", job_id);
             Ok(JobId::new(job_id.to_string()))
         }
     }

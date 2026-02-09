@@ -7,7 +7,7 @@
 
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
-use log::{debug, error, info, trace};
+use tracing::{debug, error, info, trace};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
