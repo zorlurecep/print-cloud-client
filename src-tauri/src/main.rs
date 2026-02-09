@@ -1,28 +1,34 @@
+//! Print Cloud Client - Entry Point
+//!
+//! This is the main entry point for the application.
+//! It parses command-line arguments and delegates to lib::run().
+
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
+#![cfg_attr(
+    all(debug_assertions, target_os = "windows"),
+    windows_subsystem = "console"
+)]
 
-use chrono::Local;
-use log::{info, error};
+use clap::Parser;
+use print_cloud_client::LogLevel;
 
-#[tauri::command]
-fn greet(name: &str) -> String {
-    let timestamp = Local::now().format("%H:%M:%S").to_string();
-    info!("Greet command invoked with name: {}", name);
-    format!("Hello, {}! [Rust -> JS at {}]", name, timestamp)
+#[derive(Parser, Debug)]
+#[command(name = "print-cloud-client")]
+#[command(about = "Desktop client for Print Cloud Gateway")]
+#[command(version)]
+struct Args {
+    /// Set the log level
+    #[arg(short = 'v', long = "verbosity", default_value = "info")]
+    log_level: LogLevel,
 }
 
 fn main() {
-    // Initialize logging plugin
-    // This will default to printing to stdout/stderr and a log file
-    tauri::Builder::default()
-        .plugin(tauri_plugin_log::Builder::default().build())
-        .invoke_handler(tauri::generate_handler![greet])
-        .setup(|_app| {
-            info!("Application is starting up...");
-            Ok(())
-        })
-        .run(tauri::generate_context!())
-        .unwrap_or_else(|e| {
-            error!("Error while running Tauri application: {}", e);
-            std::process::exit(1);
-        });
+    let args = Args::parse();
+    let log_level: String = args.log_level.into();
+
+    print_cloud_client::run(log_level);
 }

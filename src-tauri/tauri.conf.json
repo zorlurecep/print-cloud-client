@@ -4,24 +4,59 @@
   "version": "0.1.0",
   "identifier": "com.printcloud.client",
   "build": {
-    "beforeDevCommand": "npm run dev --prefix ../src -- --port 1420",
-    "beforeBuildCommand": "npm run build --prefix ../src",
-    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "cd src && npm run dev",
+    "beforeBuildCommand": "cd src && npm run build",
+    "devUrl": "http://localhost:5173",
     "frontendDist": "../src/dist"
+  },
+  "bundle": {
+    "active": true,
+    "resources": [
+      "resources/*"
+    ]
   },
   "app": {
     "withGlobalTauri": true,
     "windows": [
       {
+        "label": "main",
         "title": "Print Cloud Client",
         "width": 500,
         "height": 600,
         "resizable": true,
-        "center": true
+        "center": true,
+        "devtools": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://localhost:3000 wss://localhost:3000 http://localhost:34521 ws://localhost:3001",
+      "capabilities": [
+        {
+          "identifier": "default",
+          "description": "Default capability for Print Cloud Client",
+          "windows": [
+            "main"
+          ],
+          "permissions": [
+            "core:window:allow-inner-size",
+            "core:window:allow-outer-size",
+            "core:window:allow-is-fullscreen",
+            "core:window:allow-is-focused",
+            "core:window:allow-is-minimized",
+            "core:window:allow-is-maximized",
+            "core:window:allow-is-resizable",
+            "core:window:allow-is-decorated",
+            "core:window:allow-is-always-on-top",
+            "core:window:allow-theme",
+            "shell:allow-open"
+          ]
+        }
+      ]
+    }
+  },
+  "plugins": {
+    "shell": {
+      "open": true
     }
   }
 }
