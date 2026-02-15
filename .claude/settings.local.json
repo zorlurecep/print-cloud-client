@@ -18,7 +18,8 @@
       "Bash(timeout:*)",
       "Bash(./scripts/run-macos.sh:*)",
       "Bash(xargs:*)",
-      "Bash(cargo clean:*)"
+      "Bash(cargo clean:*)",
+      "Bash(git restore:*)"
     ]
   }
 }
