@@ -3,7 +3,7 @@
 //! These commands are exposed to the frontend via Tauri's IPC.
 
 use tracing::debug;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::state::{AppState, ConnectionStatus};
 
@@ -84,29 +84,35 @@ pub async fn connect_with_token(
 
             // Send printer list after successful connection
             let connection = state.connection.clone();
-            let mode = state.get_printer_backend_mode().await;
+            let app_handle = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
-                // Get the printer backend
-                let backend = crate::api::printer::get_backend_for_mode(&mode);
 
-                // List printers from the backend
-                if let Ok(printers) = backend.list_printers() {
-                    // Convert to the format expected by cloud service
-                    let printer_list: Vec<serde_json::Value> = printers
-                        .iter()
-                        .map(|p| {
-                            serde_json::json!({
-                                "osId": p.name,
-                                "name": p.name,
-                                "driver": serde_json::Value::Null,
-                                "status": format!("{:?}", p.state),
-                                "isDefault": p.is_default
+                // Get printers from backend in a scoped block
+                let printer_list_result = {
+                    let state = app_handle.state::<AppState>();
+                    let backend = state.printer_backend.read().await;
+
+                    // List printers from the backend
+                    backend.list_printers().ok().map(|printers| {
+                        // Convert to the format expected by cloud service
+                        printers
+                            .iter()
+                            .map(|p| {
+                                serde_json::json!({
+                                    "osId": p.name,
+                                    "name": p.name,
+                                    "driver": serde_json::Value::Null,
+                                    "status": format!("{:?}", p.state),
+                                    "isDefault": p.is_default
+                                })
                             })
-                        })
-                        .collect();
+                            .collect::<Vec<_>>()
+                    })
+                };
 
-                    // Send printer list through WebSocket
+                // Send if we got printers
+                if let Some(printer_list) = printer_list_result {
                     let message = serde_json::json!({
                         "type": "printer_list",
                         "payload": {
