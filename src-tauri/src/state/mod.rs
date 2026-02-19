@@ -89,6 +89,7 @@ pub struct AppState {
 
 impl AppState {
     /// Create a new AppState with the given connection and default config.
+    #[allow(dead_code)]
     pub fn new(connection: Arc<dyn Connection>) -> Self {
         Self {
             connection,
@@ -134,9 +135,14 @@ impl AppState {
         self.auth_token.read().await.clone()
     }
 
-    /// Get the server URL from config.
-    pub async fn get_server_url(&self) -> String {
-        self.config.read().await.server_url.clone()
+    /// Get the WebSocket URL from config.
+    pub async fn get_ws_url(&self) -> String {
+        self.config.read().await.ws_url()
+    }
+
+    /// Get the auth URL from config.
+    pub async fn get_auth_url(&self) -> String {
+        self.config.read().await.auth_url()
     }
 
     /// Toggle the printer backend mode between Platform and Mock.

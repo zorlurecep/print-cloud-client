@@ -32,7 +32,7 @@ pub async fn connect(app: AppHandle, state: tauri::State<'_, AppState>) -> Resul
     state.set_connection_status(ConnectionStatus::Connecting).await;
 
     // Get server URL from config
-    let url = state.get_server_url().await;
+    let url = state.get_ws_url().await;
 
     match state.connection.connect(&url, &app).await {
         Ok(result) => {
@@ -58,7 +58,7 @@ pub async fn connect_with_token(
     state.set_connection_status(ConnectionStatus::Connecting).await;
 
     // Get server URL from config
-    let url = state.get_server_url().await;
+    let url = state.get_ws_url().await;
 
     // Connect to WebSocket
     match state.connection.connect(&url, &app).await {

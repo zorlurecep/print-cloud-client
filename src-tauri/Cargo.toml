@@ -27,6 +27,9 @@ tempfile = "3"
 notify = { version = "6", default-features = false, features = ["macos_fsevent"] }
 uuid = { version = "1", features = ["v4"] }
 axum = "0.7"
+axum-server = { version = "0.7", features = ["tls-rustls"] }
+rustls = "0.23"
+rustls-pemfile = "2.1"
 tower = "0.4"
 tower-http = { version = "0.5", features = ["cors"] }
 base64 = "0.22"
