@@ -56,15 +56,38 @@ async fn load_tls_config() -> Result<RustlsConfig, Box<dyn std::error::Error>> {
         key_path = Some(dev_key);
         info!("Using development certificates");
     } else if let Ok(exe_path) = std::env::current_exe() {
-        // Try production macOS app bundle path
         if let Some(exe_dir) = exe_path.parent() {
-            let prod_cert = exe_dir.join("../Resources/certs/cert.pem");
-            let prod_key = exe_dir.join("../Resources/certs/key.pem");
+            // macOS app bundle: Contents/MacOS/../Resources/
+            #[cfg(target_os = "macos")]
+            let candidates = vec![
+                exe_dir.join("../Resources/certs/cert.pem"),
+            ];
 
-            if prod_cert.exists() && prod_key.exists() {
-                cert_path = Some(prod_cert);
-                key_path = Some(prod_key);
-                info!("Using production bundled certificates");
+            // Windows: resources sit next to the exe
+            #[cfg(target_os = "windows")]
+            let candidates = vec![
+                exe_dir.join("resources/certs/cert.pem"),
+                exe_dir.join("_up_/resources/certs/cert.pem"),
+            ];
+
+            // Linux: try next to exe or in a resources subdir
+            #[cfg(target_os = "linux")]
+            let candidates = vec![
+                exe_dir.join("../resources/certs/cert.pem"),
+                exe_dir.join("resources/certs/cert.pem"),
+            ];
+
+            for candidate_cert in &candidates {
+                let candidate_key = candidate_cert
+                    .parent()
+                    .unwrap()
+                    .join("key.pem");
+                if candidate_cert.exists() && candidate_key.exists() {
+                    info!("Using production bundled certificates from {:?}", candidate_cert);
+                    cert_path = Some(candidate_cert.clone());
+                    key_path = Some(candidate_key);
+                    break;
+                }
             }
         }
     }
