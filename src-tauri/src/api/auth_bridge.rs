@@ -6,7 +6,7 @@
 use axum::{
     extract::{Query, State},
     http::StatusCode,
-    response::IntoResponse,
+    response::{Html, IntoResponse},
     routing::{get, post},
     Json, Router,
 };
@@ -31,12 +31,11 @@ pub struct TokenQuery {
 #[derive(Clone)]
 struct AppState {
     token: Arc<Mutex<Option<String>>>,
-    redirect_url: String,
 }
 
 impl AppState {
-    fn new(token: Arc<Mutex<Option<String>>>, redirect_url: String) -> Self {
-        Self { token, redirect_url }
+    fn new(token: Arc<Mutex<Option<String>>>) -> Self {
+        Self { token }
     }
 }
 
@@ -85,9 +84,8 @@ async fn load_tls_config() -> Result<RustlsConfig, Box<dyn std::error::Error>> {
 /// Start the auth bridge server
 pub async fn start_auth_bridge_server(
     token_store: Arc<Mutex<Option<String>>>,
-    redirect_url: String,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let state = AppState::new(token_store, redirect_url);
+    let state = AppState::new(token_store);
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -141,7 +139,7 @@ async fn receive_token_redirect(
     let mut token = state.token.lock().await;
     *token = Some(params.token);
 
-    info!("Token stored successfully via redirect, redirecting back to ATS");
+    info!("Token stored successfully via redirect, closing popup");
 
-    axum::response::Redirect::to(&state.redirect_url)
+    Html("<html><body><script>window.close();</script></body></html>".to_string())
 }
