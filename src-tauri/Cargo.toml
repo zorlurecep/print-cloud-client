@@ -18,7 +18,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 tracing-appender = "0.2"
 tauri-plugin-shell = "2"
 tokio = { version = "1", features = ["full"] }
-tokio-tungstenite = { version = "0.21", features = ["native-tls"] }
+tokio-tungstenite = { version = "0.21", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
 async-trait = "0.1"
 clap = { version = "4", features = ["derive"] }
@@ -27,6 +27,9 @@ tempfile = "3"
 notify = { version = "6", default-features = false, features = ["macos_fsevent"] }
 uuid = { version = "1", features = ["v4"] }
 axum = "0.7"
+axum-server = { version = "0.7", features = ["tls-rustls"] }
+rustls = "0.23"
+rustls-pemfile = "2.1"
 tower = "0.4"
 tower-http = { version = "0.5", features = ["cors"] }
 base64 = "0.22"

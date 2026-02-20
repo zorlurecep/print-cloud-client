@@ -112,9 +112,10 @@ function App() {
     setConnectionStatus('authenticating');
 
     try {
-      // Open login page in browser
-      console.log('Opening browser to http://localhost:4000');
-      await open('http://localhost:4000');
+      // Fetch auth URL from config and open in browser
+      const authUrl = await invoke<string>('get_auth_url');
+      console.log('Opening browser to', authUrl);
+      await open(authUrl);
       console.log('Browser opened successfully');
       // Start polling for token
       const token = await invoke<string>('poll_for_token', {

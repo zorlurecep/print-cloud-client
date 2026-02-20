@@ -1,0 +1,8 @@
+{
+  "auth_base_url": "https://main.ats.yoa-lab.com",
+  "ws_base_url": "https://main.pcs.yoa-lab.com",
+  "max_reconnect_attempts": 5,
+  "reconnect_delay_secs": 5,
+  "heartbeat_interval_secs": 30,
+  "connection_timeout_secs": 10
+}

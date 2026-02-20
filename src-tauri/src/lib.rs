@@ -19,7 +19,7 @@ use std::sync::Arc;
 use connection::WebSocketConnection;
 use state::AppState;
 use tauri::Manager;
-use tracing::{debug, error, info, trace};
+use tracing::{debug, error, info, trace, warn};
 use tracing_subscriber::EnvFilter;
 
 /// Log level configuration for the application.
@@ -58,10 +58,10 @@ pub fn run(log_level_arg: String) {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        .manage(AppState::new(Arc::new(WebSocketConnection::new())))
         .invoke_handler(tauri::generate_handler![
             // API commands
             api::general::greet,
+            api::general::get_auth_url,
             // Printer commands
             api::printer::list_printers,
             api::printer::get_default_printer,
@@ -86,6 +86,20 @@ pub fn run(log_level_arg: String) {
                 "Print Cloud Client starting with log level: {}",
                 log_level_arg
             );
+
+            // Load config from the bundled resources/config.json.
+            // Edit that file in the repo to change server addresses without recompiling.
+            let resource_dir = app.path().resource_dir().unwrap_or_else(|_| {
+                warn!("Could not determine resource directory — using default config");
+                std::path::PathBuf::from("resources")
+            });
+            let config = state::AppConfig::from_resource_dir(&resource_dir);
+            info!(
+                "Config loaded — ws_url: {}, auth_url: {}",
+                config.ws_url(),
+                config.auth_url()
+            );
+            app.manage(AppState::with_config(Arc::new(WebSocketConnection::new()), config));
 
             // Start the printer monitor
             let app_handle = app.handle().clone();
