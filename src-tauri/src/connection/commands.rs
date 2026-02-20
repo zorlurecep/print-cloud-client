@@ -135,6 +135,7 @@ pub async fn connect_with_token(
 pub async fn poll_for_token(
     max_attempts: u32,
     interval_ms: u64,
+    state: tauri::State<'_, AppState>,
 ) -> Result<String, String> {
     debug!("Poll for token command received");
 
@@ -142,13 +143,15 @@ pub async fn poll_for_token(
     use tokio::sync::Mutex;
     use crate::api::auth_bridge;
 
+    let redirect_url = state.get_auth_url().await;
+
     // Create shared token storage
     let token_store = Arc::new(Mutex::new(None));
     let token_store_clone = token_store.clone();
 
     // Start auth bridge server in background
     tokio::spawn(async move {
-        if let Err(e) = auth_bridge::start_auth_bridge_server(token_store_clone).await {
+        if let Err(e) = auth_bridge::start_auth_bridge_server(token_store_clone, redirect_url).await {
             tracing::error!("Auth bridge server error: {}", e);
         }
     });

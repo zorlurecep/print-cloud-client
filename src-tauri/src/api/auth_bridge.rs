@@ -6,7 +6,7 @@
 use axum::{
     extract::{Query, State},
     http::StatusCode,
-    response::{Html, IntoResponse},
+    response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
@@ -31,13 +31,12 @@ pub struct TokenQuery {
 #[derive(Clone)]
 struct AppState {
     token: Arc<Mutex<Option<String>>>,
+    redirect_url: String,
 }
 
 impl AppState {
-    fn new() -> Self {
-        Self {
-            token: Arc::new(Mutex::new(None)),
-        }
+    fn new(token: Arc<Mutex<Option<String>>>, redirect_url: String) -> Self {
+        Self { token, redirect_url }
     }
 }
 
@@ -86,10 +85,9 @@ async fn load_tls_config() -> Result<RustlsConfig, Box<dyn std::error::Error>> {
 /// Start the auth bridge server
 pub async fn start_auth_bridge_server(
     token_store: Arc<Mutex<Option<String>>>,
+    redirect_url: String,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let state = AppState {
-        token: token_store,
-    };
+    let state = AppState::new(token_store, redirect_url);
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -143,104 +141,7 @@ async fn receive_token_redirect(
     let mut token = state.token.lock().await;
     *token = Some(params.token);
 
-    info!("Token stored successfully via redirect");
+    info!("Token stored successfully via redirect, redirecting back to ATS");
 
-    // Return a success page
-    Html(r#"
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Authentication Success</title>
-    <style>
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            min-height: 100vh;
-            margin: 0;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        }
-        .container {
-            background: white;
-            padding: 3rem;
-            border-radius: 1rem;
-            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
-            text-align: center;
-            max-width: 400px;
-        }
-        .checkmark {
-            width: 80px;
-            height: 80px;
-            border-radius: 50%;
-            display: block;
-            stroke-width: 3;
-            stroke: #4bb543;
-            stroke-miterlimit: 10;
-            margin: 0 auto 1.5rem;
-            box-shadow: inset 0px 0px 0px #4bb543;
-            animation: fill .4s ease-in-out .4s forwards, scale .3s ease-in-out .9s both;
-        }
-        .checkmark__circle {
-            stroke-dasharray: 166;
-            stroke-dashoffset: 166;
-            stroke-width: 3;
-            stroke-miterlimit: 10;
-            stroke: #4bb543;
-            fill: none;
-            animation: stroke 0.6s cubic-bezier(0.65, 0, 0.45, 1) forwards;
-        }
-        .checkmark__check {
-            transform-origin: 50% 50%;
-            stroke-dasharray: 48;
-            stroke-dashoffset: 48;
-            animation: stroke 0.3s cubic-bezier(0.65, 0, 0.45, 1) 0.8s forwards;
-        }
-        @keyframes stroke {
-            100% { stroke-dashoffset: 0; }
-        }
-        @keyframes scale {
-            0%, 100% { transform: none; }
-            50% { transform: scale3d(1.1, 1.1, 1); }
-        }
-        @keyframes fill {
-            100% { box-shadow: inset 0px 0px 0px 30px #4bb543; }
-        }
-        h1 {
-            color: #333;
-            margin: 0 0 0.5rem;
-            font-size: 1.75rem;
-        }
-        p {
-            color: #666;
-            margin: 0;
-            font-size: 1rem;
-        }
-        .close-hint {
-            margin-top: 1.5rem;
-            padding: 0.75rem;
-            background: #f0f0f0;
-            border-radius: 0.5rem;
-            color: #666;
-            font-size: 0.9rem;
-        }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <svg class="checkmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 52">
-            <circle class="checkmark__circle" cx="26" cy="26" r="25" fill="none"/>
-            <path class="checkmark__check" fill="none" d="M14.1 27.2l7.1 7.2 16.7-16.8"/>
-        </svg>
-        <h1>Authentication Successful!</h1>
-        <p>Your desktop client has been authenticated.</p>
-        <div class="close-hint">
-            You can close this window and return to the desktop app.
-        </div>
-    </div>
-</body>
-</html>
-    "#)
+    axum::response::Redirect::to(&state.redirect_url)
 }
