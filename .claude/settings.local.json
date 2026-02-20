@@ -16,7 +16,10 @@
       "Bash(chmod:*)",
       "Bash(./scripts/build-macos.sh:*)",
       "Bash(timeout:*)",
-      "Bash(./scripts/run-macos.sh:*)"
+      "Bash(./scripts/run-macos.sh:*)",
+      "Bash(xargs:*)",
+      "Bash(cargo clean:*)",
+      "Bash(git restore:*)"
     ]
   }
 }
