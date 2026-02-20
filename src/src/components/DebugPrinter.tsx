@@ -17,6 +17,12 @@ interface BackendToggleResponse {
   message: string;
 }
 
+interface DiagnosticsResponse {
+  file_path: string;
+  collection_duration_ms: number;
+  printer_count: number;
+}
+
 const DebugPrinter: React.FC<DebugPrinterProps> = ({ onBack }) => {
   const [printers, setPrinters] = useState<PrinterResponse[]>([]);
   const [defaultPrinter, setDefaultPrinter] = useState<PrinterResponse | null>(null);
@@ -26,6 +32,9 @@ const DebugPrinter: React.FC<DebugPrinterProps> = ({ onBack }) => {
   const [testPrintError, setTestPrintError] = useState<string>('');
   const [currentBackend, setCurrentBackend] = useState<string>('Platform');
   const [isTogglingBackend, setIsTogglingBackend] = useState<boolean>(false);
+  const [diagnosticsResult, setDiagnosticsResult] = useState<DiagnosticsResponse | null>(null);
+  const [isCollectingDiagnostics, setIsCollectingDiagnostics] = useState<boolean>(false);
+  const [diagnosticsError, setDiagnosticsError] = useState<string>('');
 
   useEffect(() => {
     loadPrinters();
@@ -112,6 +121,24 @@ const DebugPrinter: React.FC<DebugPrinterProps> = ({ onBack }) => {
       console.error('Debug UI: Failed to toggle backend:', errorMsg);
     } finally {
       setIsTogglingBackend(false);
+    }
+  };
+
+  const handleCollectDiagnostics = async () => {
+    setIsCollectingDiagnostics(true);
+    setDiagnosticsError('');
+    setDiagnosticsResult(null);
+    try {
+      console.log('Debug UI: Collecting printer diagnostics...');
+      const result = await invoke<DiagnosticsResponse>('collect_printer_diagnostics');
+      console.log('Debug UI: Diagnostics collected:', result);
+      setDiagnosticsResult(result);
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      setDiagnosticsError(`Failed to collect diagnostics: ${errorMsg}`);
+      console.error('Debug UI: Failed to collect diagnostics:', errorMsg);
+    } finally {
+      setIsCollectingDiagnostics(false);
     }
   };
 
@@ -255,6 +282,43 @@ const DebugPrinter: React.FC<DebugPrinterProps> = ({ onBack }) => {
             <div className="debug-result-box error">
               <div className="result-title">Expected Error:</div>
               <div className="error-text">{testPrintError}</div>
+            </div>
+          )}
+        </div>
+
+        {/* Printer Diagnostics Section */}
+        <div className="card">
+          <h2>Printer Diagnostics</h2>
+          <p className="subtitle">Collect comprehensive printer system diagnostics</p>
+          <button
+            onClick={handleCollectDiagnostics}
+            disabled={isCollectingDiagnostics}
+            className="primary-btn"
+          >
+            {isCollectingDiagnostics ? 'Collecting...' : 'Collect Diagnostics'}
+          </button>
+
+          {diagnosticsError && (
+            <div className="error-message">{diagnosticsError}</div>
+          )}
+
+          {diagnosticsResult && (
+            <div className="debug-result-box">
+              <div className="result-title">Diagnostics Collected Successfully!</div>
+              <div className="debug-detail-row">
+                <span className="debug-label">File Path:</span>
+                <span className="debug-value mono" style={{ fontSize: '0.85em', wordBreak: 'break-all' }}>
+                  {diagnosticsResult.file_path}
+                </span>
+              </div>
+              <div className="debug-detail-row">
+                <span className="debug-label">Printers Found:</span>
+                <span className="debug-value">{diagnosticsResult.printer_count}</span>
+              </div>
+              <div className="debug-detail-row">
+                <span className="debug-label">Collection Time:</span>
+                <span className="debug-value">{diagnosticsResult.collection_duration_ms}ms</span>
+              </div>
             </div>
           )}
         </div>

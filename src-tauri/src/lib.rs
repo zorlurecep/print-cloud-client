@@ -48,18 +48,13 @@ impl From<LogLevel> for String {
 pub fn run(log_level_arg: String) {
     // Initialize tracing subscriber with env-filter
     // Build filter string with base level and specific overrides for noisy crates
-    let filter_str = format!(
-        "{},tungstenite=info,tokio_tungstenite=info",
-        log_level_arg
-    );
+    let filter_str = format!("{},tungstenite=info,tokio_tungstenite=info", log_level_arg);
 
     let env_filter = EnvFilter::try_from_default_env()
         .or_else(|_| EnvFilter::try_new(&filter_str))
         .unwrap_or_else(|_| EnvFilter::new("info,tungstenite=info,tokio_tungstenite=info"));
 
-    tracing_subscriber::fmt()
-        .with_env_filter(env_filter)
-        .init();
+    tracing_subscriber::fmt().with_env_filter(env_filter).init();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -74,6 +69,8 @@ pub fn run(log_level_arg: String) {
             api::printer::toggle_printer_backend,
             api::printer::get_printer_backend_mode,
             api::printer::send_printers_to_cloud,
+            api::printer::collect_printer_diagnostics,
+            api::printer::get_diagnostics_directory,
             // Connection commands
             connection::commands::connect,
             connection::commands::connect_with_token,
@@ -85,7 +82,10 @@ pub fn run(log_level_arg: String) {
         .setup(move |app| {
             trace!("Trace level logging enabled");
             debug!("Debug level logging enabled");
-            info!("Print Cloud Client starting with log level: {}", log_level_arg);
+            info!(
+                "Print Cloud Client starting with log level: {}",
+                log_level_arg
+            );
 
             // Load config from the bundled resources/config.json.
             // Edit that file in the repo to change server addresses without recompiling.

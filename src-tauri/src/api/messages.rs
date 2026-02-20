@@ -61,10 +61,9 @@ async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result
 async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
     debug!("Received request for printer list");
 
-    // Get the printer backend
+    // Get the printer backend from state (singleton instance)
     let state = app.state::<AppState>();
-    let mode = state.get_printer_backend_mode().await;
-    let backend = super::printer::get_backend_for_mode(&mode);
+    let backend = state.printer_backend.read().await;
 
     // List printers from the backend
     match backend.list_printers() {

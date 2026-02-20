@@ -1,6 +1,6 @@
 // src/api/printer.rs
 
-use crate::hardware::printer::{PrinterDiscovery, PrinterInfo};
+use crate::hardware::printer::{create_diagnostics_collector, PrinterInfo};
 use crate::state::{AppState, PrinterBackendMode};
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -30,18 +30,10 @@ impl From<PrinterInfo> for PrinterResponse {
     }
 }
 
-/// Helper function to get the appropriate backend based on current mode
-pub fn get_backend_for_mode(mode: &PrinterBackendMode) -> Box<dyn PrinterDiscovery> {
-    match mode {
-        PrinterBackendMode::Mock => Box::new(crate::hardware::printer::backends::mock::MockBackend::new()),
-        PrinterBackendMode::Platform => crate::hardware::printer::create_backend(),
-    }
-}
-
 #[tauri::command]
 pub async fn list_printers(state: State<'_, AppState>) -> Result<Vec<PrinterResponse>, String> {
-    let mode = state.get_printer_backend_mode().await;
-    let backend = get_backend_for_mode(&mode);
+    // Use the singleton backend from state
+    let backend = state.printer_backend.read().await;
 
     match backend.list_printers() {
         Ok(printers) => Ok(printers.into_iter().map(Into::into).collect()),
@@ -51,8 +43,8 @@ pub async fn list_printers(state: State<'_, AppState>) -> Result<Vec<PrinterResp
 
 #[tauri::command]
 pub async fn get_default_printer(state: State<'_, AppState>) -> Result<Option<PrinterResponse>, String> {
-    let mode = state.get_printer_backend_mode().await;
-    let backend = get_backend_for_mode(&mode);
+    // Use the singleton backend from state
+    let backend = state.printer_backend.read().await;
 
     match backend.list_printers() {
         Ok(printers) => {
@@ -108,9 +100,8 @@ pub async fn get_printer_backend_mode(state: State<'_, AppState>) -> Result<Stri
 
 #[tauri::command]
 pub async fn send_printers_to_cloud(state: State<'_, AppState>) -> Result<String, String> {
-    // Get the printer backend
-    let mode = state.get_printer_backend_mode().await;
-    let backend = get_backend_for_mode(&mode);
+    // Use the singleton backend from state
+    let backend = state.printer_backend.read().await;
 
     // List printers from the backend
     match backend.list_printers() {
@@ -142,4 +133,60 @@ pub async fn send_printers_to_cloud(state: State<'_, AppState>) -> Result<String
         }
         Err(e) => Err(format!("Failed to list printers: {}", e)),
     }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DiagnosticsResponse {
+    pub file_path: String,
+    pub collection_duration_ms: u64,
+    pub printer_count: usize,
+}
+
+#[tauri::command]
+pub async fn collect_printer_diagnostics(app: tauri::AppHandle) -> Result<DiagnosticsResponse, String> {
+    use tauri::Manager;
+
+    // Get the application data directory
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to get app data directory: {}", e))?;
+
+    let diagnostics_dir = app_data_dir.join("diagnostics");
+
+    // Create diagnostics collector using factory function
+    let collector = create_diagnostics_collector(diagnostics_dir);
+
+    // Collect diagnostics
+    let snapshot = collector.collect()?;
+
+    let printer_count = snapshot.printers.len();
+    let duration = snapshot.metadata.collection_duration_ms;
+
+    // Save to file
+    let file_path = collector.save(&snapshot)?;
+
+    Ok(DiagnosticsResponse {
+        file_path: file_path.to_string_lossy().to_string(),
+        collection_duration_ms: duration,
+        printer_count,
+    })
+}
+
+#[tauri::command]
+pub async fn get_diagnostics_directory(app: tauri::AppHandle) -> Result<String, String> {
+    use tauri::Manager;
+
+    // Get the application data directory
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to get app data directory: {}", e))?;
+
+    let diagnostics_dir = app_data_dir.join("diagnostics");
+
+    // Create collector to get the output directory from the trait
+    let collector = create_diagnostics_collector(diagnostics_dir);
+
+    Ok(collector.diagnostics_output_dir().to_string_lossy().to_string())
 }
