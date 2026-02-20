@@ -70,12 +70,6 @@ async fn load_tls_config() -> Result<RustlsConfig, Box<dyn std::error::Error>> {
                 exe_dir.join("_up_/resources/certs/cert.pem"),
             ];
 
-            // Linux: try next to exe or in a resources subdir
-            #[cfg(target_os = "linux")]
-            let candidates = vec![
-                exe_dir.join("../resources/certs/cert.pem"),
-                exe_dir.join("resources/certs/cert.pem"),
-            ];
 
             for candidate_cert in &candidates {
                 let candidate_key = candidate_cert
