@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 use crate::state::{AppState, ConnectionStatus};
 
 /// Get a unique machine identifier based on MAC address
-fn get_machine_id() -> String {
+pub(crate) fn get_machine_id() -> String {
     // Try to get the primary MAC address
     match mac_address::get_mac_address() {
         Ok(Some(addr)) => {
