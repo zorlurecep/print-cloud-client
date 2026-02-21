@@ -150,14 +150,8 @@ echo ""
 echo "=== Starting application ==="
 cd src-tauri
 
-if [ "$BUILD_TYPE" = "debug" ]; then
-    RUST_LOG="$LOG_LEVEL" cargo tauri dev
+if [ "$BUILD_TYPE" = "release" ] && [ -d "target/release/bundle/macos/Print Cloud Client.app" ]; then
+    RUST_LOG="$LOG_LEVEL" open "target/release/bundle/macos/Print Cloud Client.app"
 else
-    # For release builds, run the built app directly
-    if [ -d "../src-tauri/target/release/bundle/macos/Print Cloud Client.app" ]; then
-        RUST_LOG="$LOG_LEVEL" open "../src-tauri/target/release/bundle/macos/Print Cloud Client.app"
-    else
-        echo -e "${YELLOW}Release app not found. Running tauri dev...${NC}"
-        RUST_LOG="$LOG_LEVEL" cargo tauri dev
-    fi
+    RUST_LOG="$LOG_LEVEL" "target/$BUILD_TYPE/print-cloud-client"
 fi

@@ -47,7 +47,7 @@ async fn load_tls_config() -> Result<RustlsConfig, Box<dyn std::error::Error>> {
     let mut cert_path: Option<PathBuf> = None;
     let mut key_path: Option<PathBuf> = None;
 
-    // Try development path first
+    // Try development path first (relative to CWD, works on macOS/Linux)
     let dev_cert = PathBuf::from("resources/certs/cert.pem");
     let dev_key = PathBuf::from("resources/certs/key.pem");
 
@@ -61,13 +61,17 @@ async fn load_tls_config() -> Result<RustlsConfig, Box<dyn std::error::Error>> {
             #[cfg(target_os = "macos")]
             let candidates = vec![
                 exe_dir.join("../Resources/certs/cert.pem"),
+                // dev binary at target/debug/ or target/release/
+                exe_dir.join("../../resources/certs/cert.pem"),
             ];
 
-            // Windows: resources sit next to the exe
+            // Windows: CWD is unreliable for GUI apps, resolve relative to exe
+            // dev binary:     target/{debug,release}/print-cloud-client.exe  ->  ../../resources/
+            // bundled binary: resources/ sits next to the exe
             #[cfg(target_os = "windows")]
             let candidates = vec![
-                exe_dir.join("resources/certs/cert.pem"),
-                exe_dir.join("_up_/resources/certs/cert.pem"),
+                exe_dir.join("..\\..\\resources\\certs\\cert.pem"),
+                exe_dir.join("resources\\certs\\cert.pem"),
             ];
 
 
