@@ -116,7 +116,7 @@ $ProjectRoot = Split-Path -Parent $ScriptDir
 Set-Location $ProjectRoot
 
 # Check if binary exists
-$BinaryPath = "src-tauri\target\$BuildType\Print Cloud Client.exe"
+$BinaryPath = "src-tauri\target\$BuildType\print-cloud-client.exe"
 $NeedsBuild = $false
 
 if (-not (Test-Path $BinaryPath)) {
@@ -143,20 +143,6 @@ Write-Host "=== Starting application ===" -ForegroundColor Cyan
 
 $env:RUST_LOG = $LogLevel
 
-if ($BuildType -eq "debug") {
-    Push-Location src-tauri
-    cargo tauri dev
-    Pop-Location
-} else {
-    # For release builds, run the built executable
-    $exePath = "src-tauri\target\release\Print Cloud Client.exe"
-    if (Test-Path $exePath) {
-        Write-Host "Launching release executable..." -ForegroundColor Green
-        & $exePath
-    } else {
-        Write-Host "Release executable not found. Running tauri dev..." -ForegroundColor Yellow
-        Push-Location src-tauri
-        cargo tauri dev
-        Pop-Location
-    }
-}
+$exePath = "src-tauri\target\$BuildType\print-cloud-client.exe"
+Write-Host "Launching $BuildType executable..." -ForegroundColor Green
+& $exePath
