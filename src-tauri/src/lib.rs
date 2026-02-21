@@ -93,6 +93,14 @@ pub fn run(log_level_arg: String) {
                 warn!("Could not determine resource directory — using default config");
                 std::path::PathBuf::from("resources")
             });
+            // In dev builds, resource_dir() points to target/debug/ where resources aren't copied.
+            // Fall back to the source resources/ directory so config.json is always picked up.
+            #[cfg(debug_assertions)]
+            let resource_dir = if !resource_dir.join("config.json").exists() {
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources")
+            } else {
+                resource_dir
+            };
             let config = state::AppConfig::from_resource_dir(&resource_dir);
             info!(
                 "Config loaded — ws_url: {}, auth_url: {}",
