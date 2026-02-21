@@ -143,6 +143,8 @@ Write-Host "=== Starting application ===" -ForegroundColor Cyan
 
 $env:RUST_LOG = $LogLevel
 
-$exePath = "src-tauri\target\$BuildType\print-cloud-client.exe"
+Push-Location src-tauri
+$exePath = "target\$BuildType\print-cloud-client.exe"
 Write-Host "Launching $BuildType executable..." -ForegroundColor Green
 & $exePath
+Pop-Location
