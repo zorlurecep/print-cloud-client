@@ -6,6 +6,7 @@ import './index.css';
 import StatusCard from './components/StatusCard';
 import PrinterCard from './components/PrinterCard';
 import DebugPrinter from './components/DebugPrinter';
+import DebugScale from './components/DebugScale';
 
 type ConnectionStatus = 'connected' | 'disconnected' | 'connecting' | 'error' | 'authenticating';
 
@@ -18,6 +19,7 @@ function App() {
   const [printJobStatus, setPrintJobStatus] = useState<string>('');
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [showDebugUI, setShowDebugUI] = useState<boolean>(false);
+  const [showScaleDebugUI, setShowScaleDebugUI] = useState<boolean>(false);
 
   useEffect(() => {
     // Detect platform
@@ -149,6 +151,9 @@ function App() {
   if (showDebugUI) {
     return <DebugPrinter onBack={() => setShowDebugUI(false)} />;
   }
+  if (showScaleDebugUI) {
+    return <DebugScale onBack={() => setShowScaleDebugUI(false)} />;
+  }
 
   return (
     <div className="container">
@@ -225,12 +230,20 @@ function App() {
         )}
 
         <div className="card">
-          <button
-            onClick={() => setShowDebugUI(true)}
-            className="secondary-btn"
-          >
-            Debug Printer Backend
-          </button>
+          <div className="button-row">
+            <button
+              onClick={() => setShowDebugUI(true)}
+              className="secondary-btn"
+            >
+              Debug Printer Backend
+            </button>
+            <button
+              onClick={() => setShowScaleDebugUI(true)}
+              className="secondary-btn"
+            >
+              Debug Scale
+            </button>
+          </div>
         </div>
 
         <StatusCard

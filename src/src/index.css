@@ -508,3 +508,47 @@ footer {
     background: rgba(59, 130, 246, 0.1);
     border-radius: 6px;
 }
+
+/* Scale Debug Styles */
+.scale-readings-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    margin-top: 1rem;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.scale-reading-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.5rem 0.75rem;
+    background: rgba(0, 0, 0, 0.2);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    font-size: 0.75rem;
+}
+
+.scale-reading-time {
+    color: var(--text-secondary);
+    font-family: monospace;
+    min-width: 90px;
+}
+
+.scale-reading-weight {
+    font-weight: 600;
+    color: var(--text-primary);
+    text-align: center;
+    flex: 1;
+}
+
+.scale-reading-status {
+    font-size: 0.7rem;
+    font-weight: 500;
+    padding: 0.125rem 0.375rem;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.2);
+    text-align: right;
+    min-width: 70px;
+}
