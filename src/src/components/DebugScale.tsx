@@ -95,6 +95,7 @@ const DebugScale: React.FC<DebugScaleProps> = ({ onBack }) => {
         // Fetch initial state only after both listeners are live so we cannot
         // miss a scale_status event that fires between setup steps.
         const status = await invoke<ScaleStatusPayload>('get_scale_status');
+        console.log('Debug Scale: get_scale_status =>', status);
         if (mounted) {
           setConnected(status.connected);
           setStreaming(status.streaming);

@@ -38,6 +38,10 @@
             "main"
           ],
           "permissions": [
+            "core:default",
+            "core:event:default",
+            "core:event:allow-emit",
+            "core:event:allow-listen",
             "core:window:allow-inner-size",
             "core:window:allow-outer-size",
             "core:window:allow-is-fullscreen",
