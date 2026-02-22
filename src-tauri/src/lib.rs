@@ -119,6 +119,17 @@ pub fn run(log_level_arg: String) {
 
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                let app = window.app_handle().clone();
+                tauri::async_runtime::block_on(async move {
+                    let state = app.state::<AppState>();
+                    if let Err(e) = state.connection.disconnect(&app).await {
+                        warn!("Failed to disconnect cleanly on close: {}", e);
+                    }
+                });
+            }
+        })
         .run(tauri::generate_context!())
         .unwrap_or_else(|e| {
             error!("Error while running Tauri application: {}", e);
