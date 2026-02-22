@@ -53,7 +53,6 @@ const DebugScale: React.FC<DebugScaleProps> = ({ onBack }) => {
 
   const [isTogglingStream, setIsTogglingStream] = useState<boolean>(false);
   const [streamError, setStreamError]       = useState<string>('');
-  const [streamReadings, setStreamReadings] = useState<ScaleReadingPayload[]>([]);
 
   const [lastReading, setLastReading]       = useState<ScaleReadingPayload | null>(null);
 
@@ -77,7 +76,7 @@ const DebugScale: React.FC<DebugScaleProps> = ({ onBack }) => {
           setStreaming(event.payload.streaming);
           setStreamId(event.payload.stream_id);
           if (!event.payload.streaming) {
-            setStreamReadings([]);
+            setLastReading(null);
           }
         });
         if (!mounted) { unlistenStatus(); return; }
@@ -85,9 +84,7 @@ const DebugScale: React.FC<DebugScaleProps> = ({ onBack }) => {
 
         const unlistenReading = await listen<ScaleReadingPayload>('scale_reading', (event) => {
           console.log('Debug Scale: scale_reading', event.payload);
-          const reading = event.payload;
-          setLastReading(reading);
-          setStreamReadings(prev => [reading, ...prev].slice(0, 10));
+          setLastReading(event.payload);
         });
         if (!mounted) { unlistenReading(); return; }
         unlistenFns.push(unlistenReading);
@@ -143,7 +140,6 @@ const DebugScale: React.FC<DebugScaleProps> = ({ onBack }) => {
         console.log('Debug Scale: stream started, id:', id);
         setStreamId(id);
         setStreaming(true);
-        setStreamReadings([]);
       } else {
         if (!streamId) return;
         console.log('Debug Scale: Calling scale_stream_stop, id:', streamId);
@@ -259,25 +255,30 @@ const DebugScale: React.FC<DebugScaleProps> = ({ onBack }) => {
             </div>
           )}
 
-          {streamReadings.length > 0 && (
-            <div className="scale-readings-list">
-              {streamReadings.map((r, idx) => (
-                <div key={idx} className="scale-reading-row">
-                  <span className="scale-reading-time">{formatTime(r.timestamp)}</span>
-                  <span className="scale-reading-weight">{r.weight} {r.unit}</span>
-                  <span
-                    className="scale-reading-status"
-                    style={{ color: statusColor(r.status) }}
-                  >
-                    {r.status}
-                  </span>
-                </div>
-              ))}
-            </div>
+          {streaming && !lastReading && (
+            <p className="no-printers">Waiting for readings...</p>
           )}
 
-          {streaming && streamReadings.length === 0 && (
-            <p className="no-printers">Waiting for readings...</p>
+          {streaming && lastReading && (
+            <div className="debug-result-box">
+              <div className="debug-detail-row">
+                <span className="debug-label">Weight:</span>
+                <span className="debug-value">{lastReading.weight} {lastReading.unit}</span>
+              </div>
+              <div className="debug-detail-row">
+                <span className="debug-label">Status:</span>
+                <span
+                  className="debug-value state-badge"
+                  style={{ color: statusColor(lastReading.status) }}
+                >
+                  {lastReading.status}
+                </span>
+              </div>
+              <div className="debug-detail-row">
+                <span className="debug-label">Time:</span>
+                <span className="debug-value mono">{formatTime(lastReading.timestamp)}</span>
+              </div>
+            </div>
           )}
         </div>
 
