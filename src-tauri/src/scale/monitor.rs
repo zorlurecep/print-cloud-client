@@ -10,6 +10,7 @@ use std::thread;
 use std::time::Duration;
 use tauri::Emitter;
 use tokio::sync::RwLock;
+use tracing::{debug, info, trace, warn};
 
 const RECONNECT_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -24,16 +25,20 @@ pub fn start_monitor(
     state: Arc<RwLock<ScaleState>>,
     stop: Arc<AtomicBool>,
 ) {
+    info!("Scale monitor starting");
+
     // Outer loop: connection lifecycle
     loop {
         if stop.load(Ordering::Relaxed) {
+            info!("Scale monitor: stop flag set, exiting");
             return;
         }
 
         // HidApi must be created fresh on each reconnect attempt.
         let api = match HidApi::new() {
             Ok(a) => a,
-            Err(_) => {
+            Err(e) => {
+                warn!("Scale monitor: HidApi::new() failed: {e} — retrying in 500 ms");
                 thread::sleep(RECONNECT_POLL_INTERVAL);
                 continue;
             }
@@ -41,12 +46,15 @@ pub fn start_monitor(
 
         let conn = match ScaleConnection::open_first(&api) {
             Ok(c) => c,
-            Err(_) => {
+            Err(e) => {
                 // Device not yet present — wait silently and retry.
+                debug!("Scale monitor: device not found ({e}) — retrying in 500 ms");
                 thread::sleep(RECONNECT_POLL_INTERVAL);
                 continue;
             }
         };
+
+        info!("Scale monitor: device opened successfully");
 
         // Device acquired — update state and notify frontend.
         {
@@ -57,23 +65,29 @@ pub fn start_monitor(
                 streaming: s.streaming,
                 stream_id: s.stream_id.clone(),
             };
-            let _ = app_handle.emit("scale_status", payload);
+            debug!("Scale monitor: emitting scale_status connected=true streaming={}", payload.streaming);
+            if let Err(e) = app_handle.emit("scale_status", payload) {
+                warn!("Scale monitor: failed to emit scale_status: {e}");
+            }
         }
 
         // Inner loop: read until device error.
         loop {
             if stop.load(Ordering::Relaxed) {
+                info!("Scale monitor: stop flag set inside read loop, exiting");
                 return;
             }
 
             match conn.read_weight() {
                 Err(ScaleError::Timeout) => {
-                    // Normal: no weight change within the 2 s timeout window.
+                    // Normal: no data within the 2 s timeout window.
+                    trace!("Scale monitor: read timeout (no data) — continuing");
                     continue;
                 }
 
                 Err(e) => {
                     // Any other error means the device is gone.
+                    warn!("Scale monitor: read error — device disconnected: {e}");
                     let stream_id = {
                         let mut s = state.blocking_write();
                         let sid = s.stream_id.clone();
@@ -83,30 +97,40 @@ pub fn start_monitor(
                         sid
                     };
 
-                    let _ = app_handle.emit(
+                    if let Err(e) = app_handle.emit(
                         "scale_status",
                         ScaleStatusPayload {
                             connected: false,
                             streaming: false,
                             stream_id: None,
                         },
-                    );
-                    let _ = app_handle.emit(
+                    ) {
+                        warn!("Scale monitor: failed to emit scale_status disconnect: {e}");
+                    }
+                    if let Err(e) = app_handle.emit(
                         "scale_error",
                         ScaleErrorPayload {
                             code: "READ_ERROR".to_string(),
                             message: e.to_string(),
                             stream_id,
                         },
-                    );
+                    ) {
+                        warn!("Scale monitor: failed to emit scale_error: {e}");
+                    }
                     break;
                 }
 
                 Ok(reading) => {
                     // Filter unit-transition noise (matches PoC behaviour).
                     if matches!(reading.unit, WeightUnit::Unknown(_)) {
+                        trace!("Scale monitor: skipping Unknown unit reading");
                         continue;
                     }
+
+                    trace!(
+                        "Scale monitor: reading — status={:?} value={} unit={:?}",
+                        reading.status, reading.value, reading.unit,
+                    );
 
                     let (streaming, stream_id, has_pending) = {
                         let s = state.blocking_read();
@@ -123,14 +147,24 @@ pub fn start_monitor(
                             // Drop the write lock before sending to avoid any lock
                             // ordering issues with the command side.
                             drop(s);
+                            debug!(
+                                "Scale monitor: resolving pending scale_read status={:?} value={}",
+                                reading.status, reading.value
+                            );
                             let _ = tx.send(reading.clone());
                         }
                     }
 
                     // Emit to frontend if streaming is active.
                     if streaming {
+                        debug!(
+                            "Scale monitor: emitting scale_reading stream_id={:?} status={:?} value={}",
+                            stream_id, reading.status, reading.value,
+                        );
                         let payload = reading_to_payload(&reading, stream_id);
-                        let _ = app_handle.emit("scale_reading", payload);
+                        if let Err(e) = app_handle.emit("scale_reading", payload) {
+                            warn!("Scale monitor: failed to emit scale_reading: {e}");
+                        }
                     }
 
                     let _ = (has_pending, streaming); // suppress unused warnings
@@ -138,7 +172,7 @@ pub fn start_monitor(
             }
         }
 
-        // Brief pause before reconnect attempt.
+        info!("Scale monitor: device lost, reconnecting in 500 ms");
         thread::sleep(RECONNECT_POLL_INTERVAL);
     }
 }
