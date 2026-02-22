@@ -2,7 +2,7 @@
 //!
 //! These commands are exposed to the frontend via Tauri's IPC.
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tracing::{debug, info};
 
 use crate::state::{AppState, ConnectionStatus};
@@ -27,7 +27,7 @@ pub(crate) fn get_machine_id() -> String {
 
 /// Get the human-readable device name to report to the cloud service.
 /// Uses the system hostname (works correctly for GUI/Tauri processes on all platforms).
-fn get_device_name() -> String {
+pub(crate) fn get_device_name() -> String {
     hostname::get()
         .ok()
         .and_then(|h| h.into_string().ok())
@@ -80,42 +80,17 @@ pub async fn connect_with_token(
     let url = state.get_ws_url().await;
     info!("[WS] Connecting to server with authentication: {}", url);
 
-    // Connect to WebSocket
+    // Store token so it can be sent once the server's welcome message arrives
+    state.set_auth_token(Some(token)).await;
+    state
+        .set_connection_status(ConnectionStatus::Authenticating)
+        .await;
+
+    // Connect to WebSocket — auth is sent from handle_welcome on receipt of "welcome"
     match state.connection.connect(&url, &app).await {
-        Ok(_) => {
-            // Send AUTH message with token (lowercase to match server)
-            let auth_message = serde_json::json!({
-                "type": "auth",
-                "payload": {
-                    "token": token,
-                    "deviceName": get_device_name(),
-                    "machineId": get_machine_id()
-                }
-            });
-
-            let auth_str = serde_json::to_string(&auth_message)
-                .map_err(|e| format!("Failed to serialize auth message: {}", e))?;
-
-            let device_name = auth_message["payload"]["deviceName"]
-                .as_str()
-                .unwrap_or("unknown");
-            let machine_id = auth_message["payload"]["machineId"]
-                .as_str()
-                .unwrap_or("unknown");
-            info!(
-                "[WS →] Sending auth | type=\"auth\" | deviceName=\"{}\" | machineId=\"{}\"",
-                device_name, machine_id
-            );
-
-            state.connection.send_message(auth_str).await?;
-
-            state
-                .set_connection_status(ConnectionStatus::Connected)
-                .await;
-
-            Ok("Connected with authentication".to_string())
-        }
+        Ok(_) => Ok("Connected with authentication".to_string()),
         Err(e) => {
+            state.set_auth_token(None).await;
             state
                 .set_connection_status(ConnectionStatus::Error(e.clone()))
                 .await;

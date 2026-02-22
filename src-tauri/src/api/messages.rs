@@ -31,7 +31,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
         "print_job" => handle_print_job(app, message).await,
         "request_printers" => handle_request_printers(app).await,
         "auth_result" => handle_auth_result(app, message).await,
-        "welcome" => handle_welcome(message),
+        "welcome" => handle_welcome(app, message).await,
         "heartbeat_ack" => {
             debug!("[WS ←] Heartbeat acknowledged by server");
             Ok(())
@@ -43,13 +43,39 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
     }
 }
 
-/// Handle the server's initial welcome message
-fn handle_welcome(message: serde_json::Value) -> Result<(), String> {
+/// Handle the server's initial welcome message.
+/// If a pending auth token is stored in state (from connect_with_token), send auth now.
+async fn handle_welcome(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     let server_msg = message
         .get("message")
         .and_then(|v| v.as_str())
         .unwrap_or("");
     info!("[WS ←] Server welcome: \"{}\"", server_msg);
+
+    let state = app.state::<AppState>();
+    if let Some(token) = state.get_auth_token().await {
+        let device_name = crate::connection::commands::get_device_name();
+        let machine_id = crate::connection::commands::get_machine_id();
+        let auth_message = serde_json::json!({
+            "type": "auth",
+            "payload": {
+                "token": token,
+                "deviceName": device_name,
+                "machineId": machine_id
+            }
+        });
+        let auth_str = serde_json::to_string(&auth_message)
+            .map_err(|e| format!("Failed to serialize auth message: {}", e))?;
+        info!(
+            "[WS →] Sending auth | type=\"auth\" | deviceName=\"{}\" | machineId=\"{}\"",
+            device_name, machine_id
+        );
+        state.connection.send_message(auth_str).await?;
+        state
+            .set_connection_status(crate::state::ConnectionStatus::Authenticating)
+            .await;
+    }
+
     Ok(())
 }
 
