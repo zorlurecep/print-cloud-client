@@ -11,15 +11,19 @@ use super::file_ops::{Base64DataUrl, ContentProvider};
 
 /// Handle incoming message from any connection type
 pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+    let msg_type = message.get("type").and_then(|v| v.as_str()).unwrap_or("<none>");
+    info!("[WS ←] Routing incoming message | type=\"{}\"", msg_type);
+    debug!("[WS ←] Full message payload: {}", message);
+
     match message.get("type").and_then(|v| v.as_str()) {
         Some("print_job") => handle_print_job(app, message).await,
         Some("request_printers") => handle_request_printers(app).await,
-        Some(msg_type) => {
-            debug!("Ignoring unknown message type: {}", msg_type);
+        Some(unknown) => {
+            info!("[WS ←] Ignoring unhandled message type: \"{}\"", unknown);
             Ok(())
         }
         None => {
-            debug!("Message missing 'type' field");
+            debug!("[WS ←] Message missing 'type' field: {}", message);
             Ok(())
         }
     }
@@ -27,7 +31,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
 
 /// Handle print_job message
 async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
-    debug!("Processing print_job message");
+    info!("[WS ←] Processing print_job message");
 
     // Extract printer location and content URL from payload
     let printer_location = message
@@ -44,7 +48,9 @@ async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result
         .and_then(|v| v.as_str())
         .ok_or_else(|| "Missing required field: payload.document.contentUrl".to_string())?;
 
-    debug!("Print job for printer: {}", printer_location);
+    debug!("[WS ←] print_job: printer=\"{}\"", printer_location);
+    info!("[WS ←] print_job details | printer=\"{}\" | contentUrl length={} chars",
+        printer_location, content_url.len());
 
     // Create content provider (for now only base64 data URLs)
     let content_provider =
@@ -59,7 +65,7 @@ async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result
 
 /// Handle printer list request from cloud service
 async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
-    debug!("Received request for printer list");
+    info!("[WS ←] request_printers received");
 
     // Get the printer backend from state (singleton instance)
     let state = app.state::<AppState>();
@@ -82,7 +88,11 @@ async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
                 })
                 .collect();
 
-            debug!("Found {} printers, sending to cloud service", printer_list.len());
+            let printer_names: Vec<&str> = printer_list
+                .iter()
+                .filter_map(|p| p["name"].as_str())
+                .collect();
+            info!("[WS ←] request_printers | found {} printers: {:?}", printer_names.len(), printer_names);
 
             // Send printer list back through WebSocket
             let message = serde_json::json!({
@@ -93,7 +103,7 @@ async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
             });
 
             state.connection.send_message(message.to_string()).await?;
-            info!("Printer list sent to cloud service");
+            info!("[WS →] Sent printer_list in response to request_printers | {} printers", printer_names.len());
             Ok(())
         }
         Err(e) => {
@@ -111,30 +121,30 @@ async fn process_print_job(
 ) -> Result<(), String> {
     use std::path::Path;
 
-    debug!("Fetching document content");
+    info!("[PRINT] Processing print job | printer=\"{}\"", printer_id);
 
     // Fetch content from provider
     let pdf_bytes = content_provider.fetch_content().await.map_err(|e| {
-        error!("Failed to fetch content: {}", e);
+        error!("[PRINT] Failed to fetch content for printer \"{}\": {}", printer_id, e);
         e
     })?;
 
-    debug!("Content fetched successfully, {} bytes", pdf_bytes.len());
+    info!("[PRINT] Content fetched | printer=\"{}\" | {} bytes ({:.1} KB)", printer_id, pdf_bytes.len(), pdf_bytes.len() as f64 / 1024.0);
 
     // Create a temporary file for the PDF
     let temp_dir = std::env::temp_dir();
     let file_name = format!("print_job_{}.pdf", uuid::Uuid::new_v4());
     let file_path = temp_dir.join(&file_name);
 
-    debug!("Writing content to temporary file: {}", file_path.display());
+    debug!("[PRINT] Writing PDF to temp file: {}", file_path.display());
 
     // Write the PDF content to the file
     std::fs::write(&file_path, &pdf_bytes).map_err(|e| {
-        error!("Failed to write file: {}", e);
+        error!("[PRINT] Failed to write temp file: {}", e);
         format!("Failed to write PDF file: {}", e)
     })?;
 
-    debug!("File written successfully");
+    debug!("[PRINT] Temp file written: {}", file_path.display());
 
     // Get the printer backend
     let state = app.state::<AppState>();
@@ -147,13 +157,13 @@ async fn process_print_job(
         crate::state::PrinterBackendMode::Platform => crate::hardware::printer::create_backend(),
     };
 
-    debug!("Submitting print job to printer: {}", printer_id);
+    debug!("[PRINT] Submitting to spooler | printer=\"{}\"", printer_id);
 
     // Print the file
     match backend.print_file(printer_id, Path::new(&file_path)) {
         Ok(job_id) => {
             info!(
-                "Print job submitted successfully. Printer: {}, Job ID: {}",
+                "[PRINT] Job submitted | printer=\"{}\" | jobId=\"{}\"",
                 printer_id, job_id
             );
             let _ = app.emit(
@@ -174,7 +184,7 @@ async fn process_print_job(
         }
         Err(e) => {
             error!(
-                "Failed to print file on printer {}: {}",
+                "[PRINT] Job failed | printer=\"{}\" | error: {}",
                 printer_id, e
             );
 

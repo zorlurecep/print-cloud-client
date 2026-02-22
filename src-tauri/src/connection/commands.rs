@@ -2,7 +2,7 @@
 //!
 //! These commands are exposed to the frontend via Tauri's IPC.
 
-use tracing::debug;
+use tracing::{debug, info};
 use tauri::{AppHandle, Manager};
 
 use crate::state::{AppState, ConnectionStatus};
@@ -33,6 +33,7 @@ pub async fn connect(app: AppHandle, state: tauri::State<'_, AppState>) -> Resul
 
     // Get server URL from config
     let url = state.get_ws_url().await;
+    info!("[WS] Connecting to server: {}", url);
 
     match state.connection.connect(&url, &app).await {
         Ok(result) => {
@@ -59,6 +60,7 @@ pub async fn connect_with_token(
 
     // Get server URL from config
     let url = state.get_ws_url().await;
+    info!("[WS] Connecting to server with authentication: {}", url);
 
     // Connect to WebSocket
     match state.connection.connect(&url, &app).await {
@@ -77,6 +79,10 @@ pub async fn connect_with_token(
 
             let auth_str = serde_json::to_string(&auth_message)
                 .map_err(|e| format!("Failed to serialize auth message: {}", e))?;
+
+            let device_name = auth_message["payload"]["deviceName"].as_str().unwrap_or("unknown");
+            let machine_id  = auth_message["payload"]["machineId"].as_str().unwrap_or("unknown");
+            info!("[WS →] Sending auth | type=\"auth\" | deviceName=\"{}\" | machineId=\"{}\"", device_name, machine_id);
 
             state.connection.send_message(auth_str).await?;
 
@@ -113,6 +119,10 @@ pub async fn connect_with_token(
 
                 // Send if we got printers
                 if let Some(printer_list) = printer_list_result {
+                    let printer_names: Vec<&str> = printer_list
+                        .iter()
+                        .filter_map(|p| p["name"].as_str())
+                        .collect();
                     let message = serde_json::json!({
                         "type": "printer_list",
                         "payload": {
@@ -121,9 +131,9 @@ pub async fn connect_with_token(
                     });
 
                     if let Err(e) = connection.send_message(message.to_string()).await {
-                        tracing::warn!("Failed to send printer list after connection: {}", e);
+                        tracing::warn!("[WS →] Failed to send printer_list: {}", e);
                     } else {
-                        tracing::info!("Printer list sent to cloud service after connection");
+                        tracing::info!("[WS →] Sent printer_list after auth | {} printers: {:?}", printer_names.len(), printer_names);
                     }
                 }
             });
@@ -164,13 +174,13 @@ pub async fn poll_for_token(
 
     // Poll for token
     for attempt in 0..max_attempts {
-        debug!("Polling attempt {} of {}", attempt + 1, max_attempts);
+        debug!("[HTTP] Auth bridge poll {}/{}", attempt + 1, max_attempts);
 
         let token_guard = token_store.lock().await;
         if let Some(token) = token_guard.as_ref() {
             let token_value = token.clone();
             drop(token_guard); // Release lock before returning
-            debug!("Token found!");
+            info!("[HTTP] Auth bridge: token received (length={})", token_value.len());
             return Ok(token_value);
         }
         drop(token_guard);
