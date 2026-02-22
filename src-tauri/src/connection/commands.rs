@@ -113,60 +113,6 @@ pub async fn connect_with_token(
                 .set_connection_status(ConnectionStatus::Connected)
                 .await;
 
-            // Send printer list after successful connection
-            let connection = state.connection.clone();
-            let app_handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
-
-                // Get printers from backend in a scoped block
-                let printer_list_result = {
-                    let state = app_handle.state::<AppState>();
-                    let backend = state.printer_backend.read().await;
-
-                    // List printers from the backend
-                    backend.list_printers().ok().map(|printers| {
-                        // Convert to the format expected by cloud service
-                        printers
-                            .iter()
-                            .map(|p| {
-                                serde_json::json!({
-                                    "osId": p.name,
-                                    "name": p.name,
-                                    "driver": serde_json::Value::Null,
-                                    "status": format!("{:?}", p.state),
-                                    "isDefault": p.is_default
-                                })
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                };
-
-                // Send if we got printers
-                if let Some(printer_list) = printer_list_result {
-                    let printer_names: Vec<&str> = printer_list
-                        .iter()
-                        .filter_map(|p| p["name"].as_str())
-                        .collect();
-                    let message = serde_json::json!({
-                        "type": "printer_list",
-                        "payload": {
-                            "printers": printer_list
-                        }
-                    });
-
-                    if let Err(e) = connection.send_message(message.to_string()).await {
-                        tracing::warn!("[WS →] Failed to send printer_list: {}", e);
-                    } else {
-                        tracing::info!(
-                            "[WS →] Sent printer_list after auth | {} printers: {:?}",
-                            printer_names.len(),
-                            printer_names
-                        );
-                    }
-                }
-            });
-
             Ok("Connected with authentication".to_string())
         }
         Err(e) => {

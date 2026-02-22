@@ -78,6 +78,41 @@ async fn handle_auth_result(app: &AppHandle, message: serde_json::Value) -> Resu
             "auth-result",
             serde_json::json!({ "success": true, "deviceId": device_id }),
         );
+
+        // Auth confirmed by server — now safe to send printer list
+        let state = app.state::<AppState>();
+        let backend = state.printer_backend.read().await;
+        if let Ok(printers) = backend.list_printers() {
+            let printer_list: Vec<serde_json::Value> = printers
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "osId": p.name,
+                        "name": p.name,
+                        "driver": serde_json::Value::Null,
+                        "status": format!("{:?}", p.state),
+                        "isDefault": p.is_default
+                    })
+                })
+                .collect();
+            let printer_names: Vec<&str> = printer_list
+                .iter()
+                .filter_map(|p| p["name"].as_str())
+                .collect();
+            let message = serde_json::json!({
+                "type": "printer_list",
+                "payload": { "printers": printer_list }
+            });
+            if let Err(e) = state.connection.send_message(message.to_string()).await {
+                tracing::warn!("[WS →] Failed to send printer_list: {}", e);
+            } else {
+                info!(
+                    "[WS →] Sent printer_list after auth | {} printers: {:?}",
+                    printer_names.len(),
+                    printer_names
+                );
+            }
+        }
     } else {
         error!("[WS ←] Authentication FAILED | server message: \"{}\"", msg);
         let _ = app.emit(
