@@ -58,39 +58,56 @@ const DebugScale: React.FC<DebugScaleProps> = ({ onBack }) => {
   const [lastReading, setLastReading]       = useState<ScaleReadingPayload | null>(null);
 
   // ── Mount: fetch initial state + subscribe to Tauri events ──────────────
+  //
+  // Uses the async-IIFE + mounted-flag pattern to avoid a React 18 StrictMode
+  // race. `listen()` is async — the unlisten function is only available after
+  // the Promise resolves. StrictMode mounts → unmounts → remounts, and the
+  // simple `.then(fn => fn())` cleanup can fire *after* the second mount
+  // registers new listeners, accidentally unregistering them. Awaiting inside
+  // an IIFE and storing unlisten refs synchronously prevents that race.
   useEffect(() => {
-    const fetchStatus = async () => {
+    let mounted = true;
+    const unlistenFns: Array<() => void> = [];
+
+    (async () => {
       try {
+        const unlistenStatus = await listen<ScaleStatusPayload>('scale_status', (event) => {
+          console.log('Debug Scale: scale_status', event.payload);
+          setConnected(event.payload.connected);
+          setStreaming(event.payload.streaming);
+          setStreamId(event.payload.stream_id);
+          if (!event.payload.streaming) {
+            setStreamReadings([]);
+          }
+        });
+        if (!mounted) { unlistenStatus(); return; }
+        unlistenFns.push(unlistenStatus);
+
+        const unlistenReading = await listen<ScaleReadingPayload>('scale_reading', (event) => {
+          console.log('Debug Scale: scale_reading', event.payload);
+          const reading = event.payload;
+          setLastReading(reading);
+          setStreamReadings(prev => [reading, ...prev].slice(0, 10));
+        });
+        if (!mounted) { unlistenReading(); return; }
+        unlistenFns.push(unlistenReading);
+
+        // Fetch initial state only after both listeners are live so we cannot
+        // miss a scale_status event that fires between setup steps.
         const status = await invoke<ScaleStatusPayload>('get_scale_status');
-        setConnected(status.connected);
-        setStreaming(status.streaming);
-        setStreamId(status.stream_id);
+        if (mounted) {
+          setConnected(status.connected);
+          setStreaming(status.streaming);
+          setStreamId(status.stream_id);
+        }
       } catch (err) {
-        console.error('Debug Scale: get_scale_status failed:', err);
+        console.error('Debug Scale: setup failed:', err);
       }
-    };
-    fetchStatus();
-
-    const unlistenStatus = listen<ScaleStatusPayload>('scale_status', (event) => {
-      console.log('Debug Scale: scale_status', event.payload);
-      setConnected(event.payload.connected);
-      setStreaming(event.payload.streaming);
-      setStreamId(event.payload.stream_id);
-      // If device disconnected mid-stream, clear readings
-      if (!event.payload.streaming) {
-        setStreamReadings([]);
-      }
-    });
-
-    const unlistenReading = listen<ScaleReadingPayload>('scale_reading', (event) => {
-      const reading = event.payload;
-      setLastReading(reading);
-      setStreamReadings(prev => [reading, ...prev].slice(0, 10));
-    });
+    })();
 
     return () => {
-      unlistenStatus.then(fn => fn());
-      unlistenReading.then(fn => fn());
+      mounted = false;
+      unlistenFns.forEach(fn => fn());
     };
   }, []);
 
