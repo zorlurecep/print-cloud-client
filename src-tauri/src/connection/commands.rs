@@ -2,8 +2,8 @@
 //!
 //! These commands are exposed to the frontend via Tauri's IPC.
 
-use tracing::{debug, info};
 use tauri::{AppHandle, Manager};
+use tracing::{debug, info};
 
 use crate::state::{AppState, ConnectionStatus};
 
@@ -17,11 +17,21 @@ pub(crate) fn get_machine_id() -> String {
         }
         _ => {
             // Fallback to hostname if MAC address unavailable
-            std::env::var("COMPUTERNAME")
-                .or_else(|_| std::env::var("HOSTNAME"))
-                .unwrap_or_else(|_| "unknown-device".to_string())
+            hostname::get()
+                .ok()
+                .and_then(|h| h.into_string().ok())
+                .unwrap_or_else(|| "unknown-device".to_string())
         }
     }
+}
+
+/// Get the human-readable device name to report to the cloud service.
+/// Uses the system hostname (works correctly for GUI/Tauri processes on all platforms).
+fn get_device_name() -> String {
+    hostname::get()
+        .ok()
+        .and_then(|h| h.into_string().ok())
+        .unwrap_or_else(|| "Unknown".to_string())
 }
 
 #[tauri::command]
@@ -29,7 +39,9 @@ pub async fn connect(app: AppHandle, state: tauri::State<'_, AppState>) -> Resul
     debug!("Connect command received");
 
     // Update status to connecting
-    state.set_connection_status(ConnectionStatus::Connecting).await;
+    state
+        .set_connection_status(ConnectionStatus::Connecting)
+        .await;
 
     // Get server URL from config
     let url = state.get_ws_url().await;
@@ -37,11 +49,15 @@ pub async fn connect(app: AppHandle, state: tauri::State<'_, AppState>) -> Resul
 
     match state.connection.connect(&url, &app).await {
         Ok(result) => {
-            state.set_connection_status(ConnectionStatus::Connected).await;
+            state
+                .set_connection_status(ConnectionStatus::Connected)
+                .await;
             Ok(result)
         }
         Err(e) => {
-            state.set_connection_status(ConnectionStatus::Error(e.clone())).await;
+            state
+                .set_connection_status(ConnectionStatus::Error(e.clone()))
+                .await;
             Err(e)
         }
     }
@@ -56,7 +72,9 @@ pub async fn connect_with_token(
     debug!("Connect with token command received");
 
     // Update status to connecting
-    state.set_connection_status(ConnectionStatus::Connecting).await;
+    state
+        .set_connection_status(ConnectionStatus::Connecting)
+        .await;
 
     // Get server URL from config
     let url = state.get_ws_url().await;
@@ -70,9 +88,7 @@ pub async fn connect_with_token(
                 "type": "auth",
                 "payload": {
                     "token": token,
-                    "deviceName": std::env::var("COMPUTERNAME")
-                        .or_else(|_| std::env::var("HOSTNAME"))
-                        .unwrap_or_else(|_| "Unknown".to_string()),
+                    "deviceName": get_device_name(),
                     "machineId": get_machine_id()
                 }
             });
@@ -80,13 +96,22 @@ pub async fn connect_with_token(
             let auth_str = serde_json::to_string(&auth_message)
                 .map_err(|e| format!("Failed to serialize auth message: {}", e))?;
 
-            let device_name = auth_message["payload"]["deviceName"].as_str().unwrap_or("unknown");
-            let machine_id  = auth_message["payload"]["machineId"].as_str().unwrap_or("unknown");
-            info!("[WS →] Sending auth | type=\"auth\" | deviceName=\"{}\" | machineId=\"{}\"", device_name, machine_id);
+            let device_name = auth_message["payload"]["deviceName"]
+                .as_str()
+                .unwrap_or("unknown");
+            let machine_id = auth_message["payload"]["machineId"]
+                .as_str()
+                .unwrap_or("unknown");
+            info!(
+                "[WS →] Sending auth | type=\"auth\" | deviceName=\"{}\" | machineId=\"{}\"",
+                device_name, machine_id
+            );
 
             state.connection.send_message(auth_str).await?;
 
-            state.set_connection_status(ConnectionStatus::Connected).await;
+            state
+                .set_connection_status(ConnectionStatus::Connected)
+                .await;
 
             // Send printer list after successful connection
             let connection = state.connection.clone();
@@ -133,7 +158,11 @@ pub async fn connect_with_token(
                     if let Err(e) = connection.send_message(message.to_string()).await {
                         tracing::warn!("[WS →] Failed to send printer_list: {}", e);
                     } else {
-                        tracing::info!("[WS →] Sent printer_list after auth | {} printers: {:?}", printer_names.len(), printer_names);
+                        tracing::info!(
+                            "[WS →] Sent printer_list after auth | {} printers: {:?}",
+                            printer_names.len(),
+                            printer_names
+                        );
                     }
                 }
             });
@@ -141,22 +170,21 @@ pub async fn connect_with_token(
             Ok("Connected with authentication".to_string())
         }
         Err(e) => {
-            state.set_connection_status(ConnectionStatus::Error(e.clone())).await;
+            state
+                .set_connection_status(ConnectionStatus::Error(e.clone()))
+                .await;
             Err(e)
         }
     }
 }
 
 #[tauri::command]
-pub async fn poll_for_token(
-    max_attempts: u32,
-    interval_ms: u64,
-) -> Result<String, String> {
+pub async fn poll_for_token(max_attempts: u32, interval_ms: u64) -> Result<String, String> {
     debug!("Poll for token command received");
 
+    use crate::api::auth_bridge;
     use std::sync::Arc;
     use tokio::sync::Mutex;
-    use crate::api::auth_bridge;
 
     // Create shared token storage
     let token_store = Arc::new(Mutex::new(None));
@@ -180,7 +208,10 @@ pub async fn poll_for_token(
         if let Some(token) = token_guard.as_ref() {
             let token_value = token.clone();
             drop(token_guard); // Release lock before returning
-            info!("[HTTP] Auth bridge: token received (length={})", token_value.len());
+            info!(
+                "[HTTP] Auth bridge: token received (length={})",
+                token_value.len()
+            );
             return Ok(token_value);
         }
         drop(token_guard);
@@ -200,7 +231,9 @@ pub async fn disconnect(
     debug!("Disconnect command received");
 
     let result = state.connection.disconnect(&app).await;
-    state.set_connection_status(ConnectionStatus::Disconnected).await;
+    state
+        .set_connection_status(ConnectionStatus::Disconnected)
+        .await;
     result
 }
 

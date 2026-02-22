@@ -4,29 +4,88 @@
 //! Routes messages to appropriate handlers based on message type.
 
 use crate::state::AppState;
-use tracing::{debug, error, info};
 use tauri::{AppHandle, Emitter, Manager};
+use tracing::{debug, error, info, warn};
 
 use super::file_ops::{Base64DataUrl, ContentProvider};
 
 /// Handle incoming message from any connection type
 pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
-    let msg_type = message.get("type").and_then(|v| v.as_str()).unwrap_or("<none>");
-    info!("[WS ←] Routing incoming message | type=\"{}\"", msg_type);
+    let msg_type = message
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("<none>");
+
+    // Application-level messages are noteworthy; protocol bookkeeping stays at debug
+    match msg_type {
+        "print_job" | "request_printers" | "auth_result" => {
+            info!("[WS ←] Received | type=\"{}\"", msg_type);
+        }
+        _ => {
+            debug!("[WS ←] Received | type=\"{}\"", msg_type);
+        }
+    }
     debug!("[WS ←] Full message payload: {}", message);
 
-    match message.get("type").and_then(|v| v.as_str()) {
-        Some("print_job") => handle_print_job(app, message).await,
-        Some("request_printers") => handle_request_printers(app).await,
-        Some(unknown) => {
-            info!("[WS ←] Ignoring unhandled message type: \"{}\"", unknown);
+    match msg_type {
+        "print_job" => handle_print_job(app, message).await,
+        "request_printers" => handle_request_printers(app).await,
+        "auth_result" => handle_auth_result(app, message).await,
+        "welcome" => handle_welcome(message),
+        "heartbeat_ack" => {
+            debug!("[WS ←] Heartbeat acknowledged by server");
             Ok(())
         }
-        None => {
-            debug!("[WS ←] Message missing 'type' field: {}", message);
+        unknown => {
+            warn!("[WS ←] Unhandled message type: \"{}\"", unknown);
             Ok(())
         }
     }
+}
+
+/// Handle the server's initial welcome message
+fn handle_welcome(message: serde_json::Value) -> Result<(), String> {
+    let server_msg = message
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    info!("[WS ←] Server welcome: \"{}\"", server_msg);
+    Ok(())
+}
+
+/// Handle auth_result — log success/failure clearly and emit a Tauri event to the frontend
+async fn handle_auth_result(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+    let payload = message.get("payload");
+    let success = payload
+        .and_then(|p| p.get("success"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let device_id = payload
+        .and_then(|p| p.get("deviceId"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("<none>");
+    let msg = payload
+        .and_then(|p| p.get("message"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    if success {
+        info!(
+            "[WS ←] Authentication successful | deviceId=\"{}\" | server message: \"{}\"",
+            device_id, msg
+        );
+        let _ = app.emit(
+            "auth-result",
+            serde_json::json!({ "success": true, "deviceId": device_id }),
+        );
+    } else {
+        error!("[WS ←] Authentication FAILED | server message: \"{}\"", msg);
+        let _ = app.emit(
+            "auth-result",
+            serde_json::json!({ "success": false, "message": msg }),
+        );
+    }
+    Ok(())
 }
 
 /// Handle print_job message
@@ -48,16 +107,17 @@ async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result
         .and_then(|v| v.as_str())
         .ok_or_else(|| "Missing required field: payload.document.contentUrl".to_string())?;
 
-    debug!("[WS ←] print_job: printer=\"{}\"", printer_location);
-    info!("[WS ←] print_job details | printer=\"{}\" | contentUrl length={} chars",
-        printer_location, content_url.len());
+    debug!(
+        "[WS ←] print_job details | printer=\"{}\" | contentUrl length={} chars",
+        printer_location,
+        content_url.len()
+    );
 
     // Create content provider (for now only base64 data URLs)
-    let content_provider =
-        Base64DataUrl::from_pdf(content_url.to_string()).map_err(|e| {
-            error!("Failed to create content provider: {}", e);
-            e
-        })?;
+    let content_provider = Base64DataUrl::from_pdf(content_url.to_string()).map_err(|e| {
+        error!("Failed to create content provider: {}", e);
+        e
+    })?;
 
     // Process the print job
     process_print_job(app, printer_location, Box::new(content_provider)).await
@@ -92,7 +152,11 @@ async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
                 .iter()
                 .filter_map(|p| p["name"].as_str())
                 .collect();
-            info!("[WS ←] request_printers | found {} printers: {:?}", printer_names.len(), printer_names);
+            info!(
+                "[WS ←] request_printers | found {} printers: {:?}",
+                printer_names.len(),
+                printer_names
+            );
 
             // Send printer list back through WebSocket
             let message = serde_json::json!({
@@ -103,7 +167,10 @@ async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
             });
 
             state.connection.send_message(message.to_string()).await?;
-            info!("[WS →] Sent printer_list in response to request_printers | {} printers", printer_names.len());
+            info!(
+                "[WS →] Sent printer_list in response to request_printers | {} printers",
+                printer_names.len()
+            );
             Ok(())
         }
         Err(e) => {
@@ -125,11 +192,19 @@ async fn process_print_job(
 
     // Fetch content from provider
     let pdf_bytes = content_provider.fetch_content().await.map_err(|e| {
-        error!("[PRINT] Failed to fetch content for printer \"{}\": {}", printer_id, e);
+        error!(
+            "[PRINT] Failed to fetch content for printer \"{}\": {}",
+            printer_id, e
+        );
         e
     })?;
 
-    info!("[PRINT] Content fetched | printer=\"{}\" | {} bytes ({:.1} KB)", printer_id, pdf_bytes.len(), pdf_bytes.len() as f64 / 1024.0);
+    info!(
+        "[PRINT] Content fetched | printer=\"{}\" | {} bytes ({:.1} KB)",
+        printer_id,
+        pdf_bytes.len(),
+        pdf_bytes.len() as f64 / 1024.0
+    );
 
     // Create a temporary file for the PDF
     let temp_dir = std::env::temp_dir();
@@ -190,7 +265,10 @@ async fn process_print_job(
 
             // Clean up the temporary file
             if let Err(cleanup_err) = std::fs::remove_file(&file_path) {
-                debug!("Failed to remove temporary file after error: {}", cleanup_err);
+                debug!(
+                    "Failed to remove temporary file after error: {}",
+                    cleanup_err
+                );
             }
 
             let error_msg = format!("Failed to print on {}: {}", printer_id, e);

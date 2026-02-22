@@ -45,7 +45,6 @@ impl Connection for WebSocketConnection {
 
         // Check if already connected
         {
-            debug!("Checking existing connection state");
             let sender = self.sender.lock().await;
             if sender.is_some() {
                 debug!("[WS] Already connected, skipping");
@@ -87,9 +86,17 @@ impl Connection for WebSocketConnection {
                     Ok(Message::Text(text)) => {
                         let msg_type = serde_json::from_str::<serde_json::Value>(&text)
                             .ok()
-                            .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(|s| s.to_string()))
+                            .and_then(|v| {
+                                v.get("type")
+                                    .and_then(|t| t.as_str())
+                                    .map(|s| s.to_string())
+                            })
                             .unwrap_or_else(|| "<unknown>".to_string());
-                        info!("[WS ←] Incoming message | type=\"{}\" | {} bytes", msg_type, text.len());
+                        info!(
+                            "[WS ←] Incoming message | type=\"{}\" | {} bytes",
+                            msg_type,
+                            text.len()
+                        );
                         debug!("[WS ←] Full payload: {}", text);
 
                         // Parse message and delegate to API handler
@@ -127,10 +134,12 @@ impl Connection for WebSocketConnection {
             *sender = None;
         });
 
-        // Spawn a heartbeat task
+        // Spawn a heartbeat task — first tick after one full interval, then every interval
         let ws_sender_heartbeat = self.sender.clone();
         tauri::async_runtime::spawn(async move {
-            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(30));
+            let start = tokio::time::Instant::now() + tokio::time::Duration::from_secs(30);
+            let mut interval =
+                tokio::time::interval_at(start, tokio::time::Duration::from_secs(30));
             loop {
                 interval.tick().await;
                 let mut sender_guard = ws_sender_heartbeat.lock().await;
@@ -175,10 +184,29 @@ impl Connection for WebSocketConnection {
     async fn send_message(&self, message: String) -> Result<String, String> {
         let msg_type = serde_json::from_str::<serde_json::Value>(&message)
             .ok()
-            .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(|s| s.to_string()))
+            .and_then(|v| {
+                v.get("type")
+                    .and_then(|t| t.as_str())
+                    .map(|s| s.to_string())
+            })
             .unwrap_or_else(|| "<unknown>".to_string());
-        info!("[WS →] Outgoing message | type=\"{}\" | {} bytes", msg_type, message.len());
-        debug!("[WS →] Full payload: {}", message);
+        info!(
+            "[WS →] Outgoing message | type=\"{}\" | {} bytes",
+            msg_type,
+            message.len()
+        );
+
+        // Debug-log the payload but redact the token in auth messages
+        if msg_type == "auth" {
+            if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&message) {
+                if let Some(token) = v.get_mut("payload").and_then(|p| p.get_mut("token")) {
+                    *token = serde_json::Value::String("[REDACTED]".to_string());
+                }
+                debug!("[WS →] Full payload: {}", v);
+            }
+        } else {
+            debug!("[WS →] Full payload: {}", message);
+        }
 
         let mut sender_guard = self.sender.lock().await;
 
@@ -195,7 +223,10 @@ impl Connection for WebSocketConnection {
                 }
             }
         } else {
-            error!("[WS →] Cannot send message (type=\"{}\"): not connected", msg_type);
+            error!(
+                "[WS →] Cannot send message (type=\"{}\"): not connected",
+                msg_type
+            );
             Err("Not connected".to_string())
         }
     }

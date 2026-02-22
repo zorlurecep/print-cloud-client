@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 use std::path::Path;
 use std::ptr;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, trace, warn};
 
 pub struct MacOSBackend;
 
@@ -20,7 +20,7 @@ impl MacOSBackend {
     }
 
     fn list_local_printers() -> Result<Vec<PrinterInfo>> {
-        debug!("[MacOS] Listing local printers via CUPS");
+        trace!("[MacOS] Listing local printers via CUPS");
         let mut printers: Vec<PrinterInfo> = Vec::new();
 
         enum_destinations(
@@ -36,9 +36,10 @@ impl MacOSBackend {
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
 
-                debug!(
+                trace!(
                     "[MacOS] Found printer: {} (default: {})",
-                    dest.name, dest.is_default
+                    dest.name,
+                    dest.is_default
                 );
                 printers.push(PrinterInfo::new(dest.name.clone(), dest.is_default, opts));
                 true
@@ -50,7 +51,7 @@ impl MacOSBackend {
             PrinterError::Platform(format!("CUPS error: {:?}", e))
         })?;
 
-        info!("[MacOS] Found {} local printers", printers.len());
+        debug!("[MacOS] Found {} local printers", printers.len());
         Ok(printers)
     }
 
@@ -65,7 +66,7 @@ impl MacOSBackend {
             .unwrap_or(false);
 
         if exists {
-            debug!("[MacOS] Printer exists: {}", printer_id);
+            trace!("[MacOS] Printer exists: {}", printer_id);
         } else {
             warn!("[MacOS] Printer not found: {}", printer_id);
         }
@@ -76,18 +77,18 @@ impl MacOSBackend {
 
 impl PrinterDiscovery for MacOSBackend {
     fn list_printers(&self) -> Result<Vec<PrinterInfo>> {
-        debug!("[MacOS] list_printers() called");
+        trace!("[MacOS] list_printers() called");
         Self::list_local_printers()
     }
 
     fn find_by_name(&self, name: &str) -> Result<Option<PrinterInfo>> {
-        debug!("[MacOS] find_by_name() called: {}", name);
+        trace!("[MacOS] find_by_name() called: {}", name);
         let result = Self::list_local_printers()?
             .into_iter()
             .find(|p| p.name == name);
 
         if result.is_some() {
-            debug!("[MacOS] Printer found by name: {}", name);
+            trace!("[MacOS] Printer found by name: {}", name);
         } else {
             warn!("[MacOS] Printer not found by name: {}", name);
         }
