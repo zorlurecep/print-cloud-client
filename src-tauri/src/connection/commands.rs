@@ -100,7 +100,6 @@ pub async fn connect_with_token(
                             .iter()
                             .map(|p| {
                                 serde_json::json!({
-                                    "osId": p.name,
                                     "name": p.name,
                                     "driver": serde_json::Value::Null,
                                     "status": format!("{:?}", p.state),

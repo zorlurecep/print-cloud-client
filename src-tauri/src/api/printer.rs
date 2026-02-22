@@ -111,7 +111,6 @@ pub async fn send_printers_to_cloud(state: State<'_, AppState>) -> Result<String
                 .iter()
                 .map(|p| {
                     serde_json::json!({
-                        "osId": p.name,
                         "name": p.name,
                         "driver": serde_json::Value::Null,
                         "status": format!("{:?}", p.state),
