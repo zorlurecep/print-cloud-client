@@ -12,6 +12,7 @@ use tokio::sync::RwLock;
 
 use crate::connection::Connection;
 use crate::hardware::printer::{PrinterBackend, PrinterMonitor};
+use crate::scale::types::ScaleState;
 
 /// Backend mode for printer operations
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +89,9 @@ pub struct AppState {
 
     /// Printer backend instance (single instance, reused)
     pub printer_backend: RwLock<Box<dyn PrinterBackend>>,
+
+    /// Scale connection and streaming state
+    pub scale: Arc<RwLock<ScaleState>>,
 }
 
 impl AppState {
@@ -104,6 +108,7 @@ impl AppState {
             printer_monitor: PrinterMonitor::new(crate::hardware::printer::create_backend()),
             printer_backend_mode: RwLock::new(PrinterBackendMode::Platform),
             printer_backend: RwLock::new(printer_backend),
+            scale: Arc::new(RwLock::new(ScaleState::default())),
         }
     }
 
@@ -119,6 +124,7 @@ impl AppState {
             printer_monitor: PrinterMonitor::new(crate::hardware::printer::create_backend()),
             printer_backend_mode: RwLock::new(PrinterBackendMode::Platform),
             printer_backend: RwLock::new(printer_backend),
+            scale: Arc::new(RwLock::new(ScaleState::default())),
         }
     }
 

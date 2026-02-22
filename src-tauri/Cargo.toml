@@ -26,6 +26,7 @@ thiserror = "1"
 tempfile = "3"
 notify = { version = "6", default-features = false, features = ["macos_fsevent"] }
 uuid = { version = "1", features = ["v4"] }
+hidapi = "2.6"
 axum = "0.7"
 axum-server = { version = "0.7", features = ["tls-rustls"] }
 rustls = "0.23"
