@@ -12,9 +12,11 @@ pub mod api;
 pub mod connection;
 pub mod errors;
 pub mod hardware;
+pub mod scale;
 pub mod state;
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use connection::WebSocketConnection;
 use state::AppState;
@@ -71,6 +73,11 @@ pub fn run(log_level_arg: String) {
             api::printer::send_printers_to_cloud,
             api::printer::collect_printer_diagnostics,
             api::printer::get_diagnostics_directory,
+            // Scale commands
+            api::scale::scale_read,
+            api::scale::scale_stream_start,
+            api::scale::scale_stream_stop,
+            api::scale::get_scale_status,
             // Connection commands
             connection::commands::connect,
             connection::commands::connect_with_token,
@@ -115,6 +122,18 @@ pub fn run(log_level_arg: String) {
                 // Get state from the app handle inside the async block
                 let state = app_handle.state::<AppState>();
                 state.printer_monitor.start_monitoring();
+            });
+
+            // Start the scale monitor
+            let scale_state = Arc::clone(&app.state::<AppState>().scale);
+            let scale_app_handle = app.handle().clone();
+            let scale_stop = Arc::new(AtomicBool::new(false));
+            tauri::async_runtime::spawn(async move {
+                tokio::task::spawn_blocking(move || {
+                    scale::monitor::start_monitor(scale_app_handle, scale_state, scale_stop);
+                })
+                .await
+                .ok();
             });
 
             Ok(())
