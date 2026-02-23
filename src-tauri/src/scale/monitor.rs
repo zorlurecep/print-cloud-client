@@ -71,11 +71,16 @@ pub fn start_monitor(
             }
         }
 
-        // Notify PCS that the scale is connected.
+        // Notify PCS that the scale is connected — only if WS session is up.
+        // If not yet connected, auth_result handler will report current scale state.
         {
             let app = app_handle.clone();
             tauri::async_runtime::spawn(async move {
                 let state = app.state::<crate::state::AppState>();
+                if !matches!(state.get_connection_status().await, crate::state::ConnectionStatus::Connected) {
+                    debug!("Scale monitor: WS not connected yet — skipping scale_status send (auth_result will cover it)");
+                    return;
+                }
                 let msg = serde_json::json!({
                     "type": "scale_status",
                     "payload": { "connected": true }
@@ -126,11 +131,15 @@ pub fn start_monitor(
                         warn!("Scale monitor: failed to emit scale_status disconnect: {e}");
                     }
 
-                    // Notify PCS that the scale disconnected.
+                    // Notify PCS that the scale disconnected — only if WS session is up.
                     {
                         let app = app_handle.clone();
                         tauri::async_runtime::spawn(async move {
                             let state = app.state::<crate::state::AppState>();
+                            if !matches!(state.get_connection_status().await, crate::state::ConnectionStatus::Connected) {
+                                debug!("Scale monitor: WS not connected — skipping scale_status disconnect send");
+                                return;
+                            }
                             let msg = serde_json::json!({
                                 "type": "scale_status",
                                 "payload": { "connected": false }
