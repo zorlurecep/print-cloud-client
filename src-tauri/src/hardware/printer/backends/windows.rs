@@ -6,7 +6,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, trace, warn};
 use windows::core::PCWSTR;
 use windows::Win32::{
     Foundation::*,
@@ -55,7 +55,7 @@ impl WindowsBackend {
     }
 
     fn list_local_printers() -> Result<Vec<PrinterInfo>> {
-        debug!("[Windows] Listing printers via Windows API");
+        trace!("[Windows] Listing printers via Windows API");
         let mut printers = Vec::new();
 
         unsafe {
@@ -73,7 +73,7 @@ impl WindowsBackend {
             );
 
             if bytes_needed == 0 {
-                debug!("[Windows] No printers found");
+                trace!("[Windows] No printers found");
                 return Ok(printers);
             }
 
@@ -138,9 +138,11 @@ impl WindowsBackend {
                     options.insert("comment".to_string(), comment.clone());
                 }
 
-                debug!(
+                trace!(
                     "[Windows] Found printer: {} (status: {}, driver: {})",
-                    name, message, driver
+                    name,
+                    message,
+                    driver
                 );
 
                 printers.push(PrinterInfo {
@@ -160,7 +162,7 @@ impl WindowsBackend {
             }
         }
 
-        info!("[Windows] Found {} printers", printers.len());
+        debug!("[Windows] Found {} printers", printers.len());
         Ok(printers)
     }
 
@@ -175,7 +177,7 @@ impl WindowsBackend {
             .unwrap_or(false);
 
         if exists {
-            debug!("[Windows] Printer exists: {}", printer_id);
+            trace!("[Windows] Printer exists: {}", printer_id);
         } else {
             warn!("[Windows] Printer not found: {}", printer_id);
         }
@@ -186,18 +188,18 @@ impl WindowsBackend {
 
 impl PrinterDiscovery for WindowsBackend {
     fn list_printers(&self) -> Result<Vec<PrinterInfo>> {
-        debug!("[Windows] list_printers() called");
+        trace!("[Windows] list_printers() called");
         Self::list_local_printers()
     }
 
     fn find_by_name(&self, name: &str) -> Result<Option<PrinterInfo>> {
-        debug!("[Windows] find_by_name() called: {}", name);
+        trace!("[Windows] find_by_name() called: {}", name);
         let result = Self::list_local_printers()?
             .into_iter()
             .find(|p| p.name == name);
 
         if result.is_some() {
-            debug!("[Windows] Printer found by name: {}", name);
+            trace!("[Windows] Printer found by name: {}", name);
         } else {
             warn!("[Windows] Printer not found by name: {}", name);
         }
@@ -240,12 +242,10 @@ impl PrinterOperations for WindowsBackend {
 
         // Load PDF
         debug!("[Windows] Loading PDF file");
-        let document = pdfium
-            .load_pdf_from_file(pdf_path, None)
-            .map_err(|e| {
-                error!("[Windows] Failed to load PDF: {:?}", e);
-                PrinterError::Platform(format!("Failed to load PDF: {:?}", e))
-            })?;
+        let document = pdfium.load_pdf_from_file(pdf_path, None).map_err(|e| {
+            error!("[Windows] Failed to load PDF: {:?}", e);
+            PrinterError::Platform(format!("Failed to load PDF: {:?}", e))
+        })?;
 
         let page_count = document.pages().len();
         info!("[Windows] PDF loaded: {} pages", page_count);
@@ -433,7 +433,10 @@ impl PrinterOperations for WindowsBackend {
             ));
         }
 
-        info!("[Windows] Print job completed successfully. Job ID: {}", job_id);
+        info!(
+            "[Windows] Print job completed successfully. Job ID: {}",
+            job_id
+        );
         Ok(JobId::new(job_id.to_string()))
     }
 }

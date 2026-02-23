@@ -6,7 +6,7 @@ use crate::hardware::printer::{
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
-use tracing::{info, warn};
+use tracing::{debug, info, trace, warn};
 
 /// Counter for generating unique job IDs
 static JOB_COUNTER: AtomicU32 = AtomicU32::new(1000);
@@ -112,13 +112,13 @@ impl MockBackend {
 
 impl PrinterDiscovery for MockBackend {
     fn list_printers(&self) -> Result<Vec<PrinterInfo>> {
-        info!("[MockBackend] list_printers() called");
+        trace!("[MockBackend] list_printers() called");
 
         let printers = Self::get_mock_printers();
 
-        info!("[MockBackend] Returning {} mock printers", printers.len());
+        debug!("[MockBackend] Returning {} mock printers", printers.len());
         for printer in &printers {
-            info!(
+            trace!(
                 "[MockBackend]   - {} (uuid: {}, state: {:?})",
                 printer.name,
                 printer.uuid.as_ref().unwrap_or(&"none".to_string()),
@@ -130,21 +130,21 @@ impl PrinterDiscovery for MockBackend {
     }
 
     fn find_by_name(&self, name: &str) -> Result<Option<PrinterInfo>> {
-        info!("[MockBackend] find_by_name() called: {}", name);
+        trace!("[MockBackend] find_by_name() called: {}", name);
 
         let printers = Self::get_mock_printers();
         let found = printers.into_iter().find(|p| p.name == name);
 
         match &found {
             Some(printer) => {
-                info!(
+                trace!(
                     "[MockBackend] Found printer: {} (uuid: {})",
                     printer.name,
                     printer.uuid.as_ref().unwrap_or(&"none".to_string())
                 );
             }
             None => {
-                info!("[MockBackend] Printer not found: {}", name);
+                warn!("[MockBackend] Printer not found: {}", name);
             }
         }
 
@@ -173,8 +173,7 @@ impl PrinterOperations for MockBackend {
             PrinterState::Stopped => {
                 warn!(
                     "[MockBackend] Print failed: Printer '{}' is stopped: {}",
-                    printer.name,
-                    printer.state_message
+                    printer.name, printer.state_message
                 );
                 return Err(PrinterError::PrintFailed(format!(
                     "Printer is stopped: {}",

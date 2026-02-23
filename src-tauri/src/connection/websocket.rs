@@ -11,7 +11,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
-use tracing::{debug, error, info, trace};
+use tracing::{debug, error, info};
 
 use super::traits::Connection;
 
@@ -41,33 +41,26 @@ impl Default for WebSocketConnection {
 #[async_trait]
 impl Connection for WebSocketConnection {
     async fn connect(&self, url: &str, app: &AppHandle) -> Result<String, String> {
-        info!("Attempting to connect to WebSocket: {}", url);
-        trace!("Connection URL: {}", url);
+        info!("[WS] Connecting to: {}", url);
 
         // Check if already connected
         {
-            debug!("Checking existing connection state");
             let sender = self.sender.lock().await;
             if sender.is_some() {
-                debug!("WebSocket already connected, skipping connection");
+                debug!("[WS] Already connected, skipping");
                 return Ok("Already connected".to_string());
             }
         }
 
-        debug!("Initiating WebSocket handshake");
+        debug!("[WS] Initiating handshake");
         let ws_stream = match connect_async(url).await {
             Ok((stream, response)) => {
-                info!("WebSocket connected successfully");
-                debug!(
-                    "WebSocket handshake response status: {:?}",
-                    response.status()
-                );
-                trace!("WebSocket handshake headers: {:?}", response.headers());
+                info!("[WS] Handshake successful | HTTP {}", response.status());
+                debug!("[WS] Response headers: {:?}", response.headers());
                 stream
             }
             Err(e) => {
-                error!("Failed to connect to WebSocket: {}", e);
-                debug!("Connection error details: {:?}", e);
+                error!("[WS] Failed to connect to {}: {}", url, e);
                 return Err(format!("Connection failed: {}", e));
             }
         };
@@ -91,8 +84,20 @@ impl Connection for WebSocketConnection {
             while let Some(msg) = read.next().await {
                 match msg {
                     Ok(Message::Text(text)) => {
-                        debug!("Received message from server");
-                        trace!("Message content: {}", text);
+                        let msg_type = serde_json::from_str::<serde_json::Value>(&text)
+                            .ok()
+                            .and_then(|v| {
+                                v.get("type")
+                                    .and_then(|t| t.as_str())
+                                    .map(|s| s.to_string())
+                            })
+                            .unwrap_or_else(|| "<unknown>".to_string());
+                        info!(
+                            "[WS ←] Incoming message | type=\"{}\" | {} bytes",
+                            msg_type,
+                            text.len()
+                        );
+                        debug!("[WS ←] Full payload: {}", text);
 
                         // Parse message and delegate to API handler
                         if let Ok(message_json) = serde_json::from_str::<serde_json::Value>(&text) {
@@ -111,12 +116,12 @@ impl Connection for WebSocketConnection {
                         let _ = app_handle.emit("ws-message", text);
                     }
                     Ok(Message::Close(_)) => {
-                        info!("WebSocket closed by server");
+                        info!("[WS ←] Connection closed by server");
                         let _ = app_handle.emit("ws-status", "disconnected");
                         break;
                     }
                     Err(e) => {
-                        error!("WebSocket error: {}", e);
+                        error!("[WS ←] Read error: {}", e);
                         let _ = app_handle.emit("ws-status", "disconnected");
                         break;
                     }
@@ -129,21 +134,24 @@ impl Connection for WebSocketConnection {
             *sender = None;
         });
 
-        // Spawn a heartbeat task
+        // Spawn a heartbeat task — first tick after one full interval, then every interval
         let ws_sender_heartbeat = self.sender.clone();
         tauri::async_runtime::spawn(async move {
-            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(30));
+            let start = tokio::time::Instant::now() + tokio::time::Duration::from_secs(30);
+            let mut interval =
+                tokio::time::interval_at(start, tokio::time::Duration::from_secs(30));
             loop {
                 interval.tick().await;
                 let mut sender_guard = ws_sender_heartbeat.lock().await;
                 if let Some(ref mut sender) = *sender_guard {
                     let heartbeat_msg = r#"{"type":"heartbeat"}"#;
+                    info!("[WS →] Sending heartbeat");
                     match sender.send(Message::Text(heartbeat_msg.to_string())).await {
                         Ok(_) => {
-                            debug!("Heartbeat sent");
+                            debug!("[WS →] Heartbeat sent successfully");
                         }
                         Err(e) => {
-                            error!("Failed to send heartbeat: {}", e);
+                            error!("[WS →] Failed to send heartbeat: {}", e);
                             *sender_guard = None;
                             break;
                         }
@@ -159,7 +167,7 @@ impl Connection for WebSocketConnection {
     }
 
     async fn disconnect(&self, app: &AppHandle) -> Result<String, String> {
-        info!("Disconnecting WebSocket");
+        info!("[WS] Disconnecting");
 
         let mut sender_guard = self.sender.lock().await;
 
@@ -174,28 +182,51 @@ impl Connection for WebSocketConnection {
     }
 
     async fn send_message(&self, message: String) -> Result<String, String> {
-        debug!("Preparing to send message");
-        trace!("Message content: {}", message);
+        let msg_type = serde_json::from_str::<serde_json::Value>(&message)
+            .ok()
+            .and_then(|v| {
+                v.get("type")
+                    .and_then(|t| t.as_str())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_else(|| "<unknown>".to_string());
+        info!(
+            "[WS →] Outgoing message | type=\"{}\" | {} bytes",
+            msg_type,
+            message.len()
+        );
+
+        // Debug-log the payload but redact the token in auth messages
+        if msg_type == "auth" {
+            if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&message) {
+                if let Some(token) = v.get_mut("payload").and_then(|p| p.get_mut("token")) {
+                    *token = serde_json::Value::String("[REDACTED]".to_string());
+                }
+                debug!("[WS →] Full payload: {}", v);
+            }
+        } else {
+            debug!("[WS →] Full payload: {}", message);
+        }
 
         let mut sender_guard = self.sender.lock().await;
 
         if let Some(ref mut sender) = *sender_guard {
-            trace!("Sender acquired, sending message");
             match sender.send(Message::Text(message.clone())).await {
                 Ok(_) => {
-                    info!("Message sent successfully");
-                    debug!("Message length: {} bytes", message.len());
+                    debug!("[WS →] Message sent successfully");
                     Ok("Message sent".to_string())
                 }
                 Err(e) => {
-                    error!("Failed to send message: {}", e);
-                    debug!("Send error details: {:?}", e);
+                    error!("[WS →] Send failed | type=\"{}\" | error: {}", msg_type, e);
                     *sender_guard = None;
                     Err(format!("Failed to send: {}", e))
                 }
             }
         } else {
-            debug!("Cannot send message: not connected");
+            error!(
+                "[WS →] Cannot send message (type=\"{}\"): not connected",
+                msg_type
+            );
             Err("Not connected".to_string())
         }
     }
