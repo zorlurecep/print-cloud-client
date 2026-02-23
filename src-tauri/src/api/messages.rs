@@ -113,8 +113,20 @@ async fn handle_auth_result(app: &AppHandle, message: serde_json::Value) -> Resu
             serde_json::json!({ "success": true, "deviceId": device_id }),
         );
 
-        // Auth confirmed by server — now safe to send printer list
+        // Auth confirmed by server — now safe to send scale status + printer list
         let state = app.state::<AppState>();
+
+        // Inform PCS of current scale connection state.
+        let scale_connected = state.scale.read().await.connected;
+        let scale_msg = serde_json::json!({
+            "type": "scale_status",
+            "payload": { "connected": scale_connected }
+        });
+        if let Err(e) = state.connection.send_message(scale_msg.to_string()).await {
+            warn!("[WS →] Failed to send scale_status after auth: {}", e);
+        } else {
+            info!("[WS →] Sent scale_status after auth | connected={}", scale_connected);
+        }
         let backend = state.printer_backend.read().await;
         if let Ok(printers) = backend.list_printers() {
             let printer_list: Vec<serde_json::Value> = printers

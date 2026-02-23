@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 use tokio::sync::RwLock;
 use tracing::{debug, info, trace, warn};
 
@@ -56,7 +56,7 @@ pub fn start_monitor(
 
         info!("Scale monitor: device opened successfully");
 
-        // Device acquired — update state and notify frontend.
+        // Device acquired — update state and notify frontend + cloud.
         {
             let mut s = state.blocking_write();
             s.connected = true;
@@ -69,6 +69,23 @@ pub fn start_monitor(
             if let Err(e) = app_handle.emit("scale_status", payload) {
                 warn!("Scale monitor: failed to emit scale_status: {e}");
             }
+        }
+
+        // Notify PCS that the scale is connected.
+        {
+            let app = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let state = app.state::<crate::state::AppState>();
+                let msg = serde_json::json!({
+                    "type": "scale_status",
+                    "payload": { "connected": true }
+                });
+                if let Err(e) = state.connection.send_message(msg.to_string()).await {
+                    warn!("Scale monitor: failed to send scale_status connected=true to PCS: {e}");
+                } else {
+                    info!("Scale monitor: sent scale_status connected=true to PCS");
+                }
+            });
         }
 
         // Inner loop: read until device error.
@@ -108,6 +125,24 @@ pub fn start_monitor(
                     ) {
                         warn!("Scale monitor: failed to emit scale_status disconnect: {e}");
                     }
+
+                    // Notify PCS that the scale disconnected.
+                    {
+                        let app = app_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let state = app.state::<crate::state::AppState>();
+                            let msg = serde_json::json!({
+                                "type": "scale_status",
+                                "payload": { "connected": false }
+                            });
+                            if let Err(e) = state.connection.send_message(msg.to_string()).await {
+                                warn!("Scale monitor: failed to send scale_status connected=false to PCS: {e}");
+                            } else {
+                                info!("Scale monitor: sent scale_status connected=false to PCS");
+                            }
+                        });
+                    }
+
                     if let Err(e) = app_handle.emit(
                         "scale_error",
                         ScaleErrorPayload {
