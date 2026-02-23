@@ -85,6 +85,9 @@ pub struct ScaleState {
     pub last_reading: Option<WeightReading>,
     /// Filled by scale_read command; consumed by the monitor when a stable reading arrives.
     pub pending_read: Option<oneshot::Sender<WeightReading>>,
+    /// Set when streaming is initiated from the cloud (WS scale_stream_start).
+    /// The monitor sends each reading here; the WS handler forwards them to PCS.
+    pub ws_tx: Option<tokio::sync::mpsc::UnboundedSender<ScaleReadingPayload>>,
 }
 
 impl Default for ScaleState {
@@ -95,6 +98,7 @@ impl Default for ScaleState {
             stream_id: None,
             last_reading: None,
             pending_read: None,
+            ws_tx: None,
         }
     }
 }

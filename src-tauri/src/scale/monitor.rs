@@ -94,6 +94,7 @@ pub fn start_monitor(
                         s.connected = false;
                         s.streaming = false;
                         s.stream_id = None;
+                        s.ws_tx = None; // Drop sender — ends the WS forward task.
                         sid
                     };
 
@@ -132,9 +133,9 @@ pub fn start_monitor(
                         reading.status, reading.value, reading.unit,
                     );
 
-                    let (streaming, stream_id, has_pending) = {
+                    let (streaming, stream_id, has_pending, ws_tx) = {
                         let s = state.blocking_read();
-                        (s.streaming, s.stream_id.clone(), s.pending_read.is_some())
+                        (s.streaming, s.stream_id.clone(), s.pending_read.is_some(), s.ws_tx.clone())
                     };
 
                     // Persist the latest reading.
@@ -155,15 +156,19 @@ pub fn start_monitor(
                         }
                     }
 
-                    // Emit to frontend if streaming is active.
+                    // Emit to frontend and/or forward to WS if streaming is active.
                     if streaming {
                         debug!(
                             "Scale monitor: emitting scale_reading stream_id={:?} status={:?} value={}",
                             stream_id, reading.status, reading.value,
                         );
                         let payload = reading_to_payload(&reading, stream_id);
-                        if let Err(e) = app_handle.emit("scale_reading", payload) {
+                        if let Err(e) = app_handle.emit("scale_reading", payload.clone()) {
                             warn!("Scale monitor: failed to emit scale_reading: {e}");
+                        }
+                        // Forward to WS channel if stream was initiated from the cloud.
+                        if let Some(tx) = &ws_tx {
+                            let _ = tx.send(payload);
                         }
                     }
 

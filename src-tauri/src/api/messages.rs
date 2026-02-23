@@ -3,6 +3,7 @@
 //! Handles incoming messages from various sources (WebSocket, HTTP, etc.)
 //! Routes messages to appropriate handlers based on message type.
 
+use crate::scale::monitor::reading_to_payload;
 use crate::state::AppState;
 use tauri::{AppHandle, Emitter, Manager};
 use tracing::{debug, error, info, warn};
@@ -18,7 +19,8 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
 
     // Application-level messages are noteworthy; protocol bookkeeping stays at debug
     match msg_type {
-        "print_job" | "request_printers" | "auth_result" => {
+        "print_job" | "request_printers" | "auth_result"
+        | "scale_read_request" | "scale_stream_start" | "scale_stream_stop" => {
             info!("[WS ←] Received | type=\"{}\"", msg_type);
         }
         _ => {
@@ -32,12 +34,18 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
         "request_printers" => handle_request_printers(app).await,
         "auth_result" => handle_auth_result(app, message).await,
         "welcome" => handle_welcome(app, message).await,
+        "scale_read_request" => handle_scale_read_request(app, message).await,
+        "scale_stream_start" => handle_scale_stream_start(app, message).await,
+        "scale_stream_stop" => handle_scale_stream_stop(app, message).await,
         "heartbeat_ack" => {
             debug!("[WS ←] Heartbeat acknowledged by server");
             Ok(())
         }
         unknown => {
-            warn!("[WS ←] Unhandled message type: \"{}\"", unknown);
+            warn!(
+                "[WS ←] Unhandled message type: \"{}\" — no handler registered on PCC for this message; full payload: {}",
+                unknown, message
+            );
             Ok(())
         }
     }
@@ -239,6 +247,185 @@ async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
             Err(format!("Failed to list printers: {}", e))
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Scale WS handlers
+// ---------------------------------------------------------------------------
+
+/// Handle `scale_read_request` from PCS.
+///
+/// Performs a one-shot read from the scale hardware and sends the result (or
+/// an error) back over the WebSocket, echoing the `request_id` so PCS can
+/// correlate the response to the waiting HTTP caller.
+async fn handle_scale_read_request(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+    let request_id = message.get("request_id").and_then(|v| v.as_str()).map(str::to_owned);
+    let timeout_ms = message
+        .get("payload")
+        .and_then(|p| p.get("timeout_ms"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(5_000);
+
+    info!(
+        "[WS ←] scale_read_request | request_id={:?} timeout={}ms",
+        request_id, timeout_ms
+    );
+
+    let state = app.state::<AppState>();
+
+    // Validate preconditions — respond with scale_error on failure.
+    {
+        let s = state.scale.read().await;
+        if !s.connected {
+            warn!("[WS] scale_read_request: DEVICE_NOT_CONNECTED");
+            let msg = serde_json::json!({
+                "type": "scale_error",
+                "payload": { "code": "DEVICE_NOT_CONNECTED", "message": "Scale device is not connected", "stream_id": null },
+                "request_id": request_id
+            });
+            return state.connection.send_message(msg.to_string()).await.map(|_| ());
+        }
+        if s.pending_read.is_some() {
+            warn!("[WS] scale_read_request: READ_ALREADY_PENDING");
+            let msg = serde_json::json!({
+                "type": "scale_error",
+                "payload": { "code": "READ_ALREADY_PENDING", "message": "A scale read is already in progress", "stream_id": null },
+                "request_id": request_id
+            });
+            return state.connection.send_message(msg.to_string()).await.map(|_| ());
+        }
+    }
+
+    // Register oneshot channel — monitor delivers the next stable reading here.
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    state.scale.write().await.pending_read = Some(tx);
+
+    match tokio::time::timeout(tokio::time::Duration::from_millis(timeout_ms), rx).await {
+        Ok(Ok(reading)) => {
+            let payload = reading_to_payload(&reading, None);
+            info!(
+                "[WS →] scale_reading | request_id={:?} weight={} {}",
+                request_id, payload.weight, payload.unit
+            );
+            let msg = serde_json::json!({
+                "type": "scale_reading",
+                "payload": {
+                    "weight": payload.weight,
+                    "unit": payload.unit,
+                    "status": payload.status,
+                    "timestamp": payload.timestamp,
+                    "stream_id": null
+                },
+                "request_id": request_id
+            });
+            state.connection.send_message(msg.to_string()).await.map(|_| ())
+        }
+        _ => {
+            // Timeout or sender dropped — clear the slot so the monitor isn't blocked.
+            state.scale.write().await.pending_read = None;
+            warn!("[WS →] scale_error SCALE_TIMEOUT | request_id={:?}", request_id);
+            let msg = serde_json::json!({
+                "type": "scale_error",
+                "payload": { "code": "SCALE_TIMEOUT", "message": "Scale read timed out", "stream_id": null },
+                "request_id": request_id
+            });
+            state.connection.send_message(msg.to_string()).await.map(|_| ())
+        }
+    }
+}
+
+/// Handle `scale_stream_start` from PCS.
+///
+/// Enables the scale monitor's streaming flag using the `stream_id` assigned
+/// by PCS, then spawns a task that forwards each reading to PCS over the
+/// WebSocket until the stream is stopped or the device disconnects.
+async fn handle_scale_stream_start(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+    let payload = message.get("payload");
+    let stream_id = payload
+        .and_then(|p| p.get("stream_id"))
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "scale_stream_start: missing payload.stream_id".to_string())?
+        .to_string();
+    let interval_ms = payload.and_then(|p| p.get("interval_ms")).and_then(|v| v.as_u64());
+
+    info!(
+        "[WS ←] scale_stream_start | stream_id={} interval_ms={:?}",
+        stream_id, interval_ms
+    );
+
+    let state = app.state::<AppState>();
+
+    if !state.scale.read().await.connected {
+        warn!("[WS] scale_stream_start: scale not connected — ignoring");
+        return Ok(());
+    }
+
+    let (ws_tx, mut ws_rx) = tokio::sync::mpsc::unbounded_channel::<crate::scale::types::ScaleReadingPayload>();
+
+    {
+        let mut s = state.scale.write().await;
+        s.streaming = true;
+        s.stream_id = Some(stream_id.clone());
+        s.ws_tx = Some(ws_tx);
+    }
+
+    info!("[WS] scale_stream_start: streaming enabled, stream_id={}", stream_id);
+
+    // Spawn a task that drains the channel and forwards readings to PCS.
+    let connection = state.connection.clone();
+    let sid = stream_id.clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(reading) = ws_rx.recv().await {
+            let msg = serde_json::json!({
+                "type": "scale_reading",
+                "payload": {
+                    "weight": reading.weight,
+                    "unit": reading.unit,
+                    "status": reading.status,
+                    "timestamp": reading.timestamp,
+                    "stream_id": sid
+                }
+            });
+            if let Err(e) = connection.send_message(msg.to_string()).await {
+                warn!("[WS →] scale_reading forward failed (stream_id={}): {}", sid, e);
+                break;
+            }
+        }
+        debug!("[WS] scale_stream forward task ended for stream_id={}", sid);
+    });
+
+    Ok(())
+}
+
+/// Handle `scale_stream_stop` from PCS.
+///
+/// Clears the streaming flag and drops the WS sender, which causes the
+/// forward task spawned by `handle_scale_stream_start` to exit cleanly.
+async fn handle_scale_stream_stop(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+    let stream_id = message
+        .get("payload")
+        .and_then(|p| p.get("stream_id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("<none>");
+
+    info!("[WS ←] scale_stream_stop | stream_id={}", stream_id);
+
+    let state = app.state::<AppState>();
+    let mut s = state.scale.write().await;
+
+    if s.stream_id.as_deref() == Some(stream_id) {
+        s.streaming = false;
+        s.stream_id = None;
+        s.ws_tx = None; // Dropping the sender ends the forward task's recv loop.
+        info!("[WS] scale_stream_stop: streaming disabled");
+    } else {
+        warn!(
+            "[WS] scale_stream_stop: stream_id mismatch (got=\"{}\" have={:?}) — ignoring",
+            stream_id, s.stream_id
+        );
+    }
+
+    Ok(())
 }
 
 /// Process a print job: fetch content, save to file, and print
