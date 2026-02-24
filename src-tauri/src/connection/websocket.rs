@@ -115,6 +115,14 @@ impl Connection for WebSocketConnection {
                         // Emit message to frontend for logging/UI
                         let _ = app_handle.emit("ws-message", text);
                     }
+                    Ok(Message::Binary(bytes)) => {
+                        let app_clone = app_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(e) = crate::api::messages::handle_binary_frame(&app_clone, bytes).await {
+                                error!("Failed to handle binary frame: {}", e);
+                            }
+                        });
+                    }
                     Ok(Message::Close(_)) => {
                         info!("[WS ←] Connection closed by server");
                         let _ = app_handle.emit("ws-status", "disconnected");

@@ -8,8 +8,9 @@ mod config;
 pub use config::AppConfig;
 
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
+use crate::api::transfer::ActiveTransfer;
 use crate::connection::Connection;
 use crate::hardware::printer::{PrinterBackend, PrinterMonitor};
 use crate::scale::types::ScaleState;
@@ -92,6 +93,9 @@ pub struct AppState {
 
     /// Scale connection and streaming state
     pub scale: Arc<RwLock<ScaleState>>,
+
+    /// In-progress binary file transfer (at most one at a time)
+    pub active_transfer: Arc<Mutex<Option<ActiveTransfer>>>,
 }
 
 impl AppState {
@@ -109,6 +113,7 @@ impl AppState {
             printer_backend_mode: RwLock::new(PrinterBackendMode::Platform),
             printer_backend: RwLock::new(printer_backend),
             scale: Arc::new(RwLock::new(ScaleState::default())),
+            active_transfer: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -125,6 +130,7 @@ impl AppState {
             printer_backend_mode: RwLock::new(PrinterBackendMode::Platform),
             printer_backend: RwLock::new(printer_backend),
             scale: Arc::new(RwLock::new(ScaleState::default())),
+            active_transfer: Arc::new(Mutex::new(None)),
         }
     }
 
