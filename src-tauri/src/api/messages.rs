@@ -7,8 +7,10 @@ use crate::api::transfer::ActiveTransfer;
 use crate::scale::monitor::reading_to_payload;
 use crate::state::AppState;
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::AsyncWriteExt;
+use tokio::sync::Notify;
 use tracing::{debug, error, info, warn};
 
 use super::file_ops::{Base64DataUrl, ContentProvider, StreamedFile};
@@ -484,6 +486,11 @@ pub async fn handle_binary_frame(app: &AppHandle, bytes: Vec<u8>) -> Result<(), 
                 transfer.transfer_id, written, expected, pct
             );
         }
+
+        // Notify handle_file_transfer_end once all expected bytes have arrived
+        if expected > 0 && written >= expected {
+            transfer.all_bytes_written.notify_one();
+        }
     } else {
         warn!("[TRANSFER] Received binary frame with no active transfer — dropping {} bytes", bytes.len());
     }
@@ -543,6 +550,7 @@ async fn handle_file_transfer_start(app: &AppHandle, message: serde_json::Value)
         file,
         hasher: Sha256::new(),
         bytes_written: 0,
+        all_bytes_written: Arc::new(Notify::new()),
     });
 
     Ok(())
@@ -555,6 +563,38 @@ async fn handle_file_transfer_end(app: &AppHandle, message: serde_json::Value) -
         .ok_or("file_transfer_end: missing transferId")?.to_string();
 
     let state = app.state::<AppState>();
+
+    // Messages are processed inline in the WS read loop, so by the time
+    // file_transfer_end is handled, all binary frames have already been awaited.
+    // The Notify path below is a safety net for any unexpected out-of-order delivery.
+    let notify = {
+        let guard = state.active_transfer.lock().await;
+        match &*guard {
+            None => {
+                warn!("[TRANSFER] file_transfer_end with no active transfer");
+                return Ok(());
+            }
+            Some(t) if t.expected_size > 0 && t.bytes_written < t.expected_size => {
+                debug!(
+                    "[TRANSFER] Unexpected: binary frames not yet complete | transferId={} written={} / {}",
+                    t.transfer_id, t.bytes_written, t.expected_size
+                );
+                Some(Arc::clone(&t.all_bytes_written))
+            }
+            Some(_) => None, // all bytes already written, proceed immediately
+        }
+    };
+    if let Some(notify) = notify {
+        let wait_result = tokio::time::timeout(
+            tokio::time::Duration::from_secs(60),
+            notify.notified(),
+        ).await;
+        if wait_result.is_err() {
+            state.active_transfer.lock().await.take();
+            return Err(format!("[TRANSFER] Timed out waiting for binary frames | transferId={}", transfer_id_msg));
+        }
+    }
+
     let transfer = {
         let mut guard = state.active_transfer.lock().await;
         guard.take()

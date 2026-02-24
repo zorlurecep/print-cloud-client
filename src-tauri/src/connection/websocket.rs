@@ -99,29 +99,23 @@ impl Connection for WebSocketConnection {
                         );
                         debug!("[WS ←] Full payload: {}", text);
 
-                        // Parse message and delegate to API handler
+                        // Process inline (not spawned) to preserve message ordering.
+                        // file_transfer_start must complete before binary frames are read,
+                        // and binary frames must complete before file_transfer_end runs.
                         if let Ok(message_json) = serde_json::from_str::<serde_json::Value>(&text) {
-                            let app_clone = app_handle.clone();
-                            tauri::async_runtime::spawn(async move {
-                                if let Err(e) =
-                                    crate::api::messages::handle_message(&app_clone, message_json)
-                                        .await
-                                {
-                                    error!("Failed to handle message: {}", e);
-                                }
-                            });
+                            if let Err(e) = crate::api::messages::handle_message(&app_handle, message_json).await {
+                                error!("Failed to handle message: {}", e);
+                            }
                         }
 
                         // Emit message to frontend for logging/UI
                         let _ = app_handle.emit("ws-message", text);
                     }
                     Ok(Message::Binary(bytes)) => {
-                        let app_clone = app_handle.clone();
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(e) = crate::api::messages::handle_binary_frame(&app_clone, bytes).await {
-                                error!("Failed to handle binary frame: {}", e);
-                            }
-                        });
+                        // Process inline to guarantee ordering with surrounding text frames.
+                        if let Err(e) = crate::api::messages::handle_binary_frame(&app_handle, bytes).await {
+                            error!("Failed to handle binary frame: {}", e);
+                        }
                     }
                     Ok(Message::Close(_)) => {
                         info!("[WS ←] Connection closed by server");

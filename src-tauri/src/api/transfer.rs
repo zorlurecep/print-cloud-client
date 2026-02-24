@@ -3,7 +3,9 @@
 //! Holds the in-progress binary transfer received from PCS via WebSocket binary frames.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use sha2::Sha256;
+use tokio::sync::Notify;
 
 /// State for a single in-progress file transfer from PCS.
 pub struct ActiveTransfer {
@@ -18,4 +20,6 @@ pub struct ActiveTransfer {
     pub file: tokio::fs::File,
     pub hasher: Sha256,
     pub bytes_written: u64,
+    /// Notified once bytes_written reaches expected_size.
+    pub all_bytes_written: Arc<Notify>,
 }
