@@ -15,6 +15,24 @@ pub trait ContentProvider: Send + Sync {
     fn content_type(&self) -> &str;
 }
 
+/// File-on-disk content provider (used after binary streaming transfer)
+pub struct StreamedFile {
+    pub path: std::path::PathBuf,
+}
+
+#[async_trait]
+impl ContentProvider for StreamedFile {
+    async fn fetch_content(&self) -> Result<Vec<u8>, String> {
+        tokio::fs::read(&self.path)
+            .await
+            .map_err(|e| format!("Failed to read streamed file: {}", e))
+    }
+
+    fn content_type(&self) -> &str {
+        "application/pdf"
+    }
+}
+
 /// Base64 data URL content provider
 /// Handles content embedded in data URLs (e.g., data:application/pdf;base64,...)
 pub struct Base64DataUrl {
