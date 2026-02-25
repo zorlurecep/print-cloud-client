@@ -139,9 +139,9 @@ impl Connection for WebSocketConnection {
         // Spawn a heartbeat task — first tick after one full interval, then every interval
         let ws_sender_heartbeat = self.sender.clone();
         tauri::async_runtime::spawn(async move {
-            let start = tokio::time::Instant::now() + tokio::time::Duration::from_secs(30);
+            let start = tokio::time::Instant::now() + tokio::time::Duration::from_secs(300);
             let mut interval =
-                tokio::time::interval_at(start, tokio::time::Duration::from_secs(30));
+                tokio::time::interval_at(start, tokio::time::Duration::from_secs(300));
             loop {
                 interval.tick().await;
                 let mut sender_guard = ws_sender_heartbeat.lock().await;
