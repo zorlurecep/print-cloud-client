@@ -71,7 +71,7 @@ async fn handle_welcome(app: &AppHandle, message: serde_json::Value) -> Result<(
     let state = app.state::<AppState>();
     if let Some(token) = state.get_auth_token().await {
         let device_name = crate::connection::commands::get_device_name();
-        let machine_id = crate::connection::commands::get_machine_id();
+        let machine_id = crate::connection::commands::get_machine_id(app);
         let auth_message = serde_json::json!({
             "type": "auth",
             "payload": {
