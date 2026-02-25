@@ -22,7 +22,8 @@ use connection::WebSocketConnection;
 use state::AppState;
 use tauri::Manager;
 use tracing::{debug, error, info, trace, warn};
-use tracing_subscriber::EnvFilter;
+use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 /// Log level configuration for the application.
 #[derive(Debug, Clone, clap::ValueEnum)]
@@ -46,17 +47,59 @@ impl From<LogLevel> for String {
     }
 }
 
+/// Resolve the application log directory without requiring a running AppHandle.
+///
+/// - macOS:   ~/Library/Application Support/<bundle-id>/logs
+/// - Windows: %APPDATA%\<bundle-id>\logs
+fn app_log_dir() -> std::path::PathBuf {
+    const BUNDLE_ID: &str = "com.printcloud.client";
+    dirs::data_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join(BUNDLE_ID)
+        .join("logs")
+}
+
 /// Run the Tauri application with the specified log level.
-pub fn run(log_level_arg: String) {
-    // Initialize tracing subscriber with env-filter
-    // Build filter string with base level and specific overrides for noisy crates
-    let filter_str = format!("{},tungstenite=info,tokio_tungstenite=info", log_level_arg);
+/// Returns a [`WorkerGuard`] that must be held alive for the duration of the program
+/// to ensure the file appender flushes all buffered log records on exit.
+pub fn run(log_level_arg: String) -> WorkerGuard {
+    // Build filter string — silence known-noisy third-party crates
+    let filter_str = format!(
+        "{},tungstenite=warn,tokio_tungstenite=warn,rustls=warn,h2=warn,hyper=warn,tower=warn,tokio_rustls=warn",
+        log_level_arg
+    );
 
     let env_filter = EnvFilter::try_from_default_env()
         .or_else(|_| EnvFilter::try_new(&filter_str))
-        .unwrap_or_else(|_| EnvFilter::new("info,tungstenite=info,tokio_tungstenite=info"));
+        .unwrap_or_else(|_| EnvFilter::new(
+            "info,tungstenite=warn,tokio_tungstenite=warn,rustls=warn,h2=warn,hyper=warn,tower=warn,tokio_rustls=warn"
+        ));
 
-    tracing_subscriber::fmt().with_env_filter(env_filter).init();
+    // Rolling daily log file: <app_data>/logs/print-cloud-client.YYYY-MM-DD.log
+    let log_dir = app_log_dir();
+    std::fs::create_dir_all(&log_dir).ok();
+    let file_appender = tracing_appender::rolling::daily(&log_dir, "print-cloud-client.log");
+    let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
+
+    let stdout_timer = tracing_subscriber::fmt::time::ChronoLocal::new("%H:%M:%S%.3f".to_string());
+    let file_timer = tracing_subscriber::fmt::time::ChronoLocal::new("%Y-%m-%d %H:%M:%S%.3f".to_string());
+
+    tracing_subscriber::registry()
+        .with(env_filter)
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_timer(stdout_timer)
+                .with_target(false)
+                .with_writer(std::io::stdout),
+        )
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_timer(file_timer)
+                .with_target(false)
+                .with_writer(non_blocking)
+                .with_ansi(false),
+        )
+        .init();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -154,4 +197,6 @@ pub fn run(log_level_arg: String) {
             error!("Error while running Tauri application: {}", e);
             std::process::exit(1);
         });
+
+    guard
 }

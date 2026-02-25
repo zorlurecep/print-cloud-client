@@ -6,3 +6,4 @@ pub mod messages;
 pub mod transfer;
 
 pub mod scale;
+pub mod logs;

@@ -25,7 +25,8 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
     // Application-level messages are noteworthy; protocol bookkeeping stays at debug
     match msg_type {
         "print_job" | "request_printers" | "auth_result"
-        | "scale_read_request" | "scale_stream_start" | "scale_stream_stop" => {
+        | "scale_read_request" | "scale_stream_start" | "scale_stream_stop"
+        | "get_logs" => {
             info!("[WS ←] Received | type=\"{}\"", msg_type);
         }
         _ => {
@@ -45,6 +46,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
         "scale_stream_stop" => handle_scale_stream_stop(app, message).await,
         "file_transfer_start" => handle_file_transfer_start(app, message).await,
         "file_transfer_end" => handle_file_transfer_end(app, message).await,
+        "get_logs" => handle_get_logs(app, message).await,
         "heartbeat_ack" => {
             debug!("[WS ←] Heartbeat acknowledged by server");
             Ok(())
@@ -733,6 +735,48 @@ async fn handle_file_transfer_end(app: &AppHandle, message: serde_json::Value) -
     }
 
     Ok(())
+}
+
+/// Handle `get_logs` from PCS — read the most recent log file and send it back.
+async fn handle_get_logs(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+    let max_lines = message
+        .get("payload")
+        .and_then(|p| p.get("max_lines"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(500) as usize;
+
+    info!("[WS ←] get_logs | max_lines={}", max_lines);
+
+    let state = app.state::<AppState>();
+
+    match super::logs::read_recent_logs(app, max_lines) {
+        Ok((lines, filename)) => {
+            let total_lines = lines.len();
+            info!("[WS →] logs_response | file={} lines={}", filename, total_lines);
+            let response = serde_json::json!({
+                "type": "logs_response",
+                "payload": {
+                    "lines": lines,
+                    "file": filename,
+                    "total_lines": total_lines
+                }
+            });
+            state.connection.send_message(response.to_string()).await.map(|_| ())
+        }
+        Err(e) => {
+            warn!("[WS] get_logs failed: {}", e);
+            let response = serde_json::json!({
+                "type": "logs_response",
+                "payload": {
+                    "lines": [],
+                    "file": null,
+                    "total_lines": 0,
+                    "error": e
+                }
+            });
+            state.connection.send_message(response.to_string()).await.map(|_| ())
+        }
+    }
 }
 
 /// Process a print job: fetch content, save to file, and print
