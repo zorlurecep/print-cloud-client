@@ -37,6 +37,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
     match msg_type {
         "print_job" => handle_print_job(app, message).await,
         "request_printers" => handle_request_printers(app).await,
+        "force_get_printers" => handle_force_get_printers(app).await,
         "auth_result" => handle_auth_result(app, message).await,
         "welcome" => handle_welcome(app, message).await,
         "scale_read_request" => handle_scale_read_request(app, message).await,
@@ -263,6 +264,63 @@ async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
         }
         Err(e) => {
             error!("Failed to get printers: {}", e);
+            Err(format!("Failed to list printers: {}", e))
+        }
+    }
+}
+
+/// Handle force_get_printers - same as request_printers but triggered by server force refresh
+async fn handle_force_get_printers(app: &AppHandle) -> Result<(), String> {
+    info!("[WS ←] force_get_printers received - performing forced printer refresh");
+
+    // Get the printer backend from state (singleton instance)
+    let state = app.state::<AppState>();
+    let backend = state.printer_backend.read().await;
+
+    // List printers from the backend
+    match backend.list_printers() {
+        Ok(printers) => {
+            // Convert to the format expected by cloud service
+            let printer_list: Vec<serde_json::Value> = printers
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "osId": p.name,
+                        "name": p.name,
+                        "driver": serde_json::Value::Null,
+                        "status": format!("{:?}", p.state),
+                        "isDefault": p.is_default
+                    })
+                })
+                .collect();
+
+            let printer_names: Vec<&str> = printer_list
+                .iter()
+                .filter_map(|p| p["name"].as_str())
+                .collect();
+            info!(
+                "[WS ←] force_get_printers | found {} printers: {:?}",
+                printer_names.len(),
+                printer_names
+            );
+
+            // Send printer list back through WebSocket
+            let message = serde_json::json!({
+                "type": "printer_list",
+                "payload": {
+                    "printers": printer_list
+                }
+            });
+
+            state.connection.send_message(message.to_string()).await?;
+            info!(
+                "[WS →] Sent printer_list in response to force_get_printers | {} printers",
+                printer_names.len()
+            );
+            Ok(())
+        }
+        Err(e) => {
+            error!("Failed to get printers for force refresh: {}", e);
             Err(format!("Failed to list printers: {}", e))
         }
     }
