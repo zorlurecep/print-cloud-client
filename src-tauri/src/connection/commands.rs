@@ -3,26 +3,43 @@
 //! These commands are exposed to the frontend via Tauri's IPC.
 
 use tauri::AppHandle;
-use tracing::{debug, info};
+use tauri::Manager;
+use tracing::{debug, info, warn};
 
 use crate::state::{AppState, ConnectionStatus};
 
-/// Get a unique machine identifier based on MAC address
-pub(crate) fn get_machine_id() -> String {
-    // Try to get the primary MAC address
-    match mac_address::get_mac_address() {
-        Ok(Some(addr)) => {
-            // Format: mac-AA:BB:CC:DD:EE:FF
-            format!("mac-{}", addr)
+/// Get a stable unique machine identifier, persisted as a UUID in the app data directory.
+/// On first run the UUID is generated and written to `<app_data>/machine_id`; subsequent
+/// runs read and return the same value.
+pub(crate) fn get_machine_id(app: &AppHandle) -> String {
+    let id_file = app
+        .path()
+        .app_data_dir()
+        .map(|d| d.join("machine_id"));
+
+    if let Ok(ref path) = id_file {
+        // Return existing ID if already persisted
+        if let Ok(existing) = std::fs::read_to_string(path) {
+            let id = existing.trim().to_string();
+            if !id.is_empty() {
+                return id;
+            }
         }
-        _ => {
-            // Fallback to hostname if MAC address unavailable
-            hostname::get()
-                .ok()
-                .and_then(|h| h.into_string().ok())
-                .unwrap_or_else(|| "unknown-device".to_string())
+
+        // Generate a new UUID and persist it
+        let new_id = format!("uuid-{}", uuid::Uuid::new_v4());
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
         }
+        if let Err(e) = std::fs::write(path, &new_id) {
+            warn!("Failed to persist machine_id: {}", e);
+        }
+        return new_id;
     }
+
+    // Last-resort fallback: ephemeral UUID (should not normally happen)
+    warn!("Could not resolve app data dir; using ephemeral machine ID");
+    format!("uuid-{}", uuid::Uuid::new_v4())
 }
 
 /// Get the human-readable device name to report to the cloud service.

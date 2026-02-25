@@ -35,7 +35,6 @@ tower = "0.4"
 tower-http = { version = "0.5", features = ["cors"] }
 base64 = "0.22"
 sha2 = "0.10"
-mac_address = "1.1"
 sysinfo = "0.32"
 hostname = "0.4"
 
