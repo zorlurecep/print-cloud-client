@@ -357,3 +357,33 @@ fn spawn_reconnect_loop(app: AppHandle, intentional_disconnect: Arc<AtomicBool>)
 fn max_reconnect_attempts_exceeded(max_attempts: u32, attempt: u32) -> bool {
     max_attempts > 0 && attempt >= max_attempts
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlimited_attempts_never_exceeded() {
+        assert!(!max_reconnect_attempts_exceeded(0, 0));
+        assert!(!max_reconnect_attempts_exceeded(0, 100));
+        assert!(!max_reconnect_attempts_exceeded(0, u32::MAX));
+    }
+
+    #[test]
+    fn limited_attempts_not_exceeded_before_limit() {
+        assert!(!max_reconnect_attempts_exceeded(5, 0));
+        assert!(!max_reconnect_attempts_exceeded(5, 4));
+    }
+
+    #[test]
+    fn limited_attempts_exceeded_at_and_after_limit() {
+        assert!(max_reconnect_attempts_exceeded(5, 5));
+        assert!(max_reconnect_attempts_exceeded(5, 6));
+    }
+
+    #[test]
+    fn limit_of_one_exceeded_after_first_attempt() {
+        assert!(!max_reconnect_attempts_exceeded(1, 0));
+        assert!(max_reconnect_attempts_exceeded(1, 1));
+    }
+}

@@ -33,7 +33,7 @@ impl ContentProvider for StreamedFile {
     }
 }
 
-/// Base64 data URL content provider
+/// Base64 data URL content provider.
 /// Handles content embedded in data URLs (e.g., data:application/pdf;base64,...)
 pub struct Base64DataUrl {
     content_url: String,
@@ -50,7 +50,6 @@ impl Base64DataUrl {
 
     /// Create a Base64DataUrl from a PDF data URL string
     pub fn from_pdf(content_url: String) -> Result<Self, String> {
-        // Validate it starts with the correct prefix
         if !content_url.starts_with("data:application/pdf;base64,") {
             return Err(
                 "Invalid PDF data URL: must start with 'data:application/pdf;base64,'".to_string(),
@@ -71,7 +70,6 @@ impl ContentProvider for Base64DataUrl {
             self.content_url.len()
         );
 
-        // Extract base64 content from data URL
         let base64_content = self
             .content_url
             .strip_prefix("data:application/pdf;base64,")
@@ -79,7 +77,6 @@ impl ContentProvider for Base64DataUrl {
 
         debug!("[DATA] Base64 payload: {} chars", base64_content.len());
 
-        // Decode base64
         let engine = base64::engine::general_purpose::STANDARD;
         let bytes = engine
             .decode(base64_content)
@@ -96,5 +93,49 @@ impl ContentProvider for Base64DataUrl {
 
     fn content_type(&self) -> &str {
         "application/pdf"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // --- Base64DataUrl::from_pdf validation ---
+
+    #[test]
+    fn from_pdf_accepts_valid_prefix() {
+        let url = "data:application/pdf;base64,AAAA".to_string();
+        assert!(Base64DataUrl::from_pdf(url).is_ok());
+    }
+
+    #[test]
+    fn from_pdf_rejects_wrong_mime() {
+        let url = "data:image/png;base64,AAAA".to_string();
+        assert!(Base64DataUrl::from_pdf(url).is_err());
+    }
+
+    #[test]
+    fn from_pdf_rejects_plain_string() {
+        assert!(Base64DataUrl::from_pdf("hello".to_string()).is_err());
+    }
+
+    // --- fetch_content ---
+
+    #[tokio::test]
+    async fn fetch_content_decodes_base64() {
+        use base64::Engine;
+        let payload = b"Hello PDF";
+        let encoded = base64::engine::general_purpose::STANDARD.encode(payload);
+        let url = format!("data:application/pdf;base64,{}", encoded);
+        let provider = Base64DataUrl::from_pdf(url).unwrap();
+        let bytes = provider.fetch_content().await.unwrap();
+        assert_eq!(bytes, payload);
+    }
+
+    #[tokio::test]
+    async fn fetch_content_fails_on_bad_base64() {
+        let url = "data:application/pdf;base64,!!!not_base64!!!".to_string();
+        let provider = Base64DataUrl::from_pdf(url).unwrap();
+        assert!(provider.fetch_content().await.is_err());
     }
 }

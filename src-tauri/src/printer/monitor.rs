@@ -1,4 +1,4 @@
-// hardware/printer/monitor.rs
+// printer/monitor.rs
 
 use super::{PrinterBackend, PrinterInfo, Result};
 use std::collections::{HashMap, HashSet};
@@ -75,7 +75,7 @@ impl PrinterMonitor {
 
 /// Returns true if the two printer lists differ in any meaningful way
 /// (additions, removals, or state/default changes).
-fn printer_list_changed(known: &[PrinterInfo], current: &[PrinterInfo]) -> bool {
+pub(crate) fn printer_list_changed(known: &[PrinterInfo], current: &[PrinterInfo]) -> bool {
     if known.len() != current.len() {
         return true;
     }
@@ -129,5 +129,124 @@ fn log_printer_diff(known: &[PrinterInfo], current: &[PrinterInfo]) {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::printer::types::{PrinterInfo, PrinterState};
+    use std::collections::HashMap;
+
+    fn make_printer(name: &str, state: PrinterState, is_default: bool) -> PrinterInfo {
+        PrinterInfo {
+            name: name.to_string(),
+            is_default,
+            state,
+            state_message: String::new(),
+            is_accepting_jobs: true,
+            make_and_model: String::new(),
+            device_uri: String::new(),
+            uuid: None,
+            is_discovered: false,
+            is_temporary: false,
+            is_local: false,
+            options: HashMap::new(),
+        }
+    }
+
+    // --- printer_list_changed ---
+
+    #[test]
+    fn identical_lists_not_changed() {
+        let list = vec![make_printer("HP", PrinterState::Idle, false)];
+        assert!(!printer_list_changed(&list, &list.clone()));
+    }
+
+    #[test]
+    fn empty_to_nonempty_is_changed() {
+        let current = vec![make_printer("HP", PrinterState::Idle, false)];
+        assert!(printer_list_changed(&[], &current));
+    }
+
+    #[test]
+    fn nonempty_to_empty_is_changed() {
+        let known = vec![make_printer("HP", PrinterState::Idle, false)];
+        assert!(printer_list_changed(&known, &[]));
+    }
+
+    #[test]
+    fn printer_added_is_changed() {
+        let known = vec![make_printer("HP", PrinterState::Idle, false)];
+        let current = vec![
+            make_printer("HP", PrinterState::Idle, false),
+            make_printer("Epson", PrinterState::Idle, false),
+        ];
+        assert!(printer_list_changed(&known, &current));
+    }
+
+    #[test]
+    fn printer_removed_is_changed() {
+        let known = vec![
+            make_printer("HP", PrinterState::Idle, false),
+            make_printer("Epson", PrinterState::Idle, false),
+        ];
+        let current = vec![make_printer("HP", PrinterState::Idle, false)];
+        assert!(printer_list_changed(&known, &current));
+    }
+
+    #[test]
+    fn state_change_is_detected() {
+        let known = vec![make_printer("HP", PrinterState::Idle, false)];
+        let current = vec![make_printer("HP", PrinterState::Stopped, false)];
+        assert!(printer_list_changed(&known, &current));
+    }
+
+    #[test]
+    fn default_change_is_detected() {
+        let known = vec![make_printer("HP", PrinterState::Idle, false)];
+        let current = vec![make_printer("HP", PrinterState::Idle, true)];
+        assert!(printer_list_changed(&known, &current));
+    }
+
+    #[test]
+    fn name_swap_same_count_is_changed() {
+        let known = vec![make_printer("HP", PrinterState::Idle, false)];
+        let current = vec![make_printer("Epson", PrinterState::Idle, false)];
+        assert!(printer_list_changed(&known, &current));
+    }
+
+    // --- PrinterMonitor::poll ---
+
+    #[test]
+    fn poll_updates_known_printers() {
+        use std::sync::Mutex;
+
+        struct StubBackend(Mutex<Vec<PrinterInfo>>);
+
+        impl crate::printer::traits::PrinterDiscovery for StubBackend {
+            fn list_printers(&self) -> crate::printer::errors::Result<Vec<PrinterInfo>> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+            fn find_by_name(&self, _: &str) -> crate::printer::errors::Result<Option<PrinterInfo>> {
+                Ok(None)
+            }
+        }
+
+        impl crate::printer::traits::PrinterOperations for StubBackend {
+            fn print_file(&self, _: &str, _: &std::path::Path) -> crate::printer::errors::Result<crate::printer::types::JobId> {
+                Err(crate::printer::errors::PrinterError::NotFound("stub".into()))
+            }
+        }
+
+        let printers = vec![make_printer("HP", PrinterState::Idle, true)];
+        let backend = Arc::new(StubBackend(Mutex::new(printers.clone())));
+        let monitor = PrinterMonitor::new(backend, Duration::from_secs(60));
+
+        assert!(monitor.get_known_printers().unwrap().is_empty());
+        monitor.poll().unwrap();
+        let known = monitor.get_known_printers().unwrap();
+        assert_eq!(known.len(), 1);
+        assert_eq!(known[0].name, "HP");
     }
 }

@@ -266,3 +266,91 @@ fn display_value(reading: &WeightReading) -> (f64, String) {
         WeightUnit::Unknown(_) => (reading.value, "?".to_string()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scale::types::{ScaleStatus, WeightReading, WeightUnit};
+    use chrono::Utc;
+
+    fn reading(value: f64, unit: WeightUnit) -> WeightReading {
+        WeightReading {
+            status: ScaleStatus::Stable,
+            unit,
+            value,
+            timestamp: Utc::now(),
+        }
+    }
+
+    // --- display_value / reading_to_canonical ---
+
+    #[test]
+    fn grams_below_threshold_stays_g() {
+        let r = reading(999.0, WeightUnit::Grams);
+        let canonical = reading_to_canonical(&r);
+        assert_eq!(canonical.unit, "g");
+        assert_eq!(canonical.weight, 999.0);
+    }
+
+    #[test]
+    fn grams_at_threshold_converts_to_kg() {
+        let r = reading(1000.0, WeightUnit::Grams);
+        let canonical = reading_to_canonical(&r);
+        assert_eq!(canonical.unit, "kg");
+        assert!((canonical.weight - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn grams_above_threshold_converts_to_kg() {
+        let r = reading(2500.0, WeightUnit::Grams);
+        let canonical = reading_to_canonical(&r);
+        assert_eq!(canonical.unit, "kg");
+        assert!((canonical.weight - 2.5).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn ounces_below_threshold_stays_oz() {
+        let r = reading(15.9, WeightUnit::Ounces);
+        let canonical = reading_to_canonical(&r);
+        assert_eq!(canonical.unit, "oz");
+        assert!((canonical.weight - 15.9).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn ounces_at_threshold_converts_to_lb() {
+        let r = reading(16.0, WeightUnit::Ounces);
+        let canonical = reading_to_canonical(&r);
+        assert_eq!(canonical.unit, "lb");
+        assert!((canonical.weight - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn pounds_passthrough() {
+        let r = reading(2.5, WeightUnit::Pounds);
+        let canonical = reading_to_canonical(&r);
+        assert_eq!(canonical.unit, "lb");
+        assert!((canonical.weight - 2.5).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn status_mapping() {
+        let statuses = [
+            (ScaleStatus::Fault, "fault"),
+            (ScaleStatus::Zero, "zero"),
+            (ScaleStatus::InMotion, "in_motion"),
+            (ScaleStatus::Stable, "stable"),
+            (ScaleStatus::UnderZero, "under_zero"),
+            (ScaleStatus::OverLimit, "over_limit"),
+            (ScaleStatus::Unknown(0xFF), "unknown"),
+        ];
+        for (status, expected) in &statuses {
+            let r = WeightReading {
+                status: status.clone(),
+                unit: WeightUnit::Grams,
+                value: 0.0,
+                timestamp: Utc::now(),
+            };
+            assert_eq!(reading_to_canonical(&r).status, *expected);
+        }
+    }
+}

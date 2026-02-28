@@ -97,3 +97,82 @@ impl AppConfig {
         Self::default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn default_config() -> AppConfig {
+        AppConfig::default()
+    }
+
+    // --- ws_url() conversion ---
+
+    #[test]
+    fn ws_url_converts_https_to_wss() {
+        let mut cfg = default_config();
+        cfg.ws_base_url = "https://example.com".to_string();
+        assert_eq!(cfg.ws_url(), "wss://example.com/ws");
+    }
+
+    #[test]
+    fn ws_url_converts_http_to_ws() {
+        let mut cfg = default_config();
+        cfg.ws_base_url = "http://localhost:3000".to_string();
+        assert_eq!(cfg.ws_url(), "ws://localhost:3000/ws");
+    }
+
+    #[test]
+    fn ws_url_strips_trailing_slash() {
+        let mut cfg = default_config();
+        cfg.ws_base_url = "https://example.com/".to_string();
+        assert_eq!(cfg.ws_url(), "wss://example.com/ws");
+    }
+
+    #[test]
+    fn ws_url_no_scheme_passthrough() {
+        let mut cfg = default_config();
+        cfg.ws_base_url = "localhost:3000".to_string();
+        assert_eq!(cfg.ws_url(), "localhost:3000/ws");
+    }
+
+    // --- from_resource_dir() ---
+
+    #[test]
+    fn from_resource_dir_loads_valid_json() {
+        let dir = tempfile::tempdir().unwrap();
+        let json = serde_json::json!({
+            "auth_base_url": "https://auth.test",
+            "ws_base_url": "https://ws.test",
+            "max_reconnect_attempts": 3,
+            "reconnect_delay_secs": 2,
+            "heartbeat_interval_secs": 15,
+            "connection_timeout_secs": 5,
+            "file_transfer_timeout_secs": 30,
+            "printer_monitor_interval_secs": 10,
+            "scale_reconnect_interval_ms": 2000
+        });
+        std::fs::write(dir.path().join("config.json"), json.to_string()).unwrap();
+
+        let cfg = AppConfig::from_resource_dir(dir.path());
+        assert_eq!(cfg.auth_base_url, "https://auth.test");
+        assert_eq!(cfg.max_reconnect_attempts, 3);
+        assert_eq!(cfg.file_transfer_timeout_secs, 30);
+    }
+
+    #[test]
+    fn from_resource_dir_falls_back_on_bad_json() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.json"), "not valid json").unwrap();
+        let cfg = AppConfig::from_resource_dir(dir.path());
+        // Should not panic and should return defaults
+        assert_eq!(cfg.max_reconnect_attempts, AppConfig::default().max_reconnect_attempts);
+    }
+
+    #[test]
+    fn from_resource_dir_falls_back_when_file_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        // Don't write any config.json
+        let cfg = AppConfig::from_resource_dir(dir.path());
+        assert_eq!(cfg.heartbeat_interval_secs, AppConfig::default().heartbeat_interval_secs);
+    }
+}

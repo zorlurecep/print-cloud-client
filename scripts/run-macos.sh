@@ -15,6 +15,7 @@ BUILD_TYPE="release"
 LOG_LEVEL="info"
 NO_BUNDLE=true
 FORCE_REBUILD=false
+RUN_TESTS=false
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
@@ -52,6 +53,10 @@ while [[ $# -gt 0 ]]; do
             FORCE_REBUILD=true
             shift
             ;;
+        -t|--test)
+            RUN_TESTS=true
+            shift
+            ;;
         -h|--help)
             echo "Usage: $0 [OPTIONS]"
             echo ""
@@ -61,12 +66,15 @@ while [[ $# -gt 0 ]]; do
             echo "  -l, --log LEVEL         Set log level (trace, debug, info, warn, error)"
             echo "  -b, --bundle            Create app bundle/installers (default: disabled)"
             echo "  --rebuild               Force rebuild before running"
+            echo "  -t, --test              Run tests before running the app"
             echo "  -h, --help              Show this help message"
             echo ""
             echo "Examples:"
             echo "  $0                      # Run existing binary (fastest)"
             echo "  $0 -d                   # Run debug mode"
             echo "  $0 -d trace             # Debug with trace logs"
+            echo "  $0 -t                   # Run tests then launch app"
+            echo "  $0 -t --rebuild         # Run tests, rebuild, then launch"
             echo "  $0 --rebuild            # Force rebuild then run"
             echo "  $0 -d -b trace          # Debug with bundle and trace logs"
             exit 0
@@ -106,6 +114,9 @@ if [ "$NO_BUNDLE" = true ]; then
 else
     echo "Bundling: enabled"
 fi
+if [ "$RUN_TESTS" = true ]; then
+    echo "Tests: enabled"
+fi
 echo ""
 
 # Check if running on macOS
@@ -118,6 +129,16 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
+
+# Run tests if requested
+if [ "$RUN_TESTS" = true ]; then
+    echo "=== Running tests ==="
+    cd src-tauri
+    cargo test
+    echo -e "${GREEN}✓ All tests passed${NC}"
+    cd "$PROJECT_ROOT"
+    echo ""
+fi
 
 # Check if binary exists
 BINARY_PATH="src-tauri/target/$BUILD_TYPE/print-cloud-client"
