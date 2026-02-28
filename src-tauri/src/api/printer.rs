@@ -33,6 +33,94 @@ pub async fn send_printers_to_cloud(state: State<'_, AppState>) -> Result<String
 }
 
 // ---------------------------------------------------------------------------
+// Test print
+// ---------------------------------------------------------------------------
+
+/// Generate a minimal valid PDF for use as a test page.
+/// Computes xref byte offsets dynamically so the file is always well-formed.
+fn generate_test_pdf() -> Vec<u8> {
+    let content = b"BT /F1 18 Tf 72 720 Td (Print Cloud Client - Test Page) Tj ET\n";
+
+    let mut pdf: Vec<u8> = Vec::new();
+    let mut offsets: Vec<usize> = Vec::new();
+
+    pdf.extend_from_slice(b"%PDF-1.4\n");
+
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(b"1 0 obj\n<</Type/Catalog/Pages 2 0 R>>\nendobj\n");
+
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(b"2 0 obj\n<</Type/Pages/Kids[3 0 R]/Count 1>>\nendobj\n");
+
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(
+        b"3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]\
+/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>\nendobj\n",
+    );
+
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(
+        format!("4 0 obj\n<</Length {}>>\nstream\n", content.len()).as_bytes(),
+    );
+    pdf.extend_from_slice(content);
+    pdf.extend_from_slice(b"endstream\nendobj\n");
+
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(
+        b"5 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\nendobj\n",
+    );
+
+    let xref_offset = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 6\n");
+    pdf.extend_from_slice(b"0000000000 65535 f \n");
+    for offset in &offsets {
+        pdf.extend_from_slice(format!("{:010} 00000 n \n", offset).as_bytes());
+    }
+
+    pdf.extend_from_slice(b"trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n");
+    pdf.extend_from_slice(format!("{}\n", xref_offset).as_bytes());
+    pdf.extend_from_slice(b"%%EOF\n");
+
+    pdf
+}
+
+fn spool_bytes(printer_name: &str, bytes: &[u8], state: &State<'_, AppState>) -> Result<String, String> {
+    use std::path::Path;
+
+    let temp_path = std::env::temp_dir().join(format!("pcc_print_{}.pdf", uuid::Uuid::new_v4()));
+    std::fs::write(&temp_path, bytes)
+        .map_err(|e| format!("Failed to write temp PDF: {}", e))?;
+
+    let result = state
+        .printer_backend
+        .print_file(printer_name, Path::new(&temp_path))
+        .map_err(|e| e.to_string());
+
+    let _ = std::fs::remove_file(&temp_path);
+    result.map(|job_id| job_id.to_string())
+}
+
+#[tauri::command]
+pub async fn test_print(
+    printer_name: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    spool_bytes(&printer_name, &generate_test_pdf(), &state)
+}
+
+#[tauri::command]
+pub async fn print_custom_file(
+    printer_name: String,
+    file_bytes: Vec<u8>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    if file_bytes.is_empty() {
+        return Err("No file data provided".to_string());
+    }
+    spool_bytes(&printer_name, &file_bytes, &state)
+}
+
+// ---------------------------------------------------------------------------
 // Diagnostics
 // ---------------------------------------------------------------------------
 

@@ -113,6 +113,8 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
             api::printer::list_printers,
             api::printer::get_default_printer,
             api::printer::send_printers_to_cloud,
+            api::printer::test_print,
+            api::printer::print_custom_file,
             api::printer::collect_printer_diagnostics,
             api::printer::get_diagnostics_directory,
             // Scale commands

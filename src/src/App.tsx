@@ -7,17 +7,15 @@ import StatusCard from './components/StatusCard';
 import PrinterCard from './components/PrinterCard';
 import DebugPrinter from './components/DebugPrinter';
 import DebugScale from './components/DebugScale';
-
-type ConnectionStatus = 'connected' | 'disconnected' | 'connecting' | 'error' | 'authenticating';
+import type { ConnectionStatus, AuthResult, PrintSuccessEvent, PrintErrorEvent } from './types';
 
 function App() {
-  const [response, setResponse] = useState<string>('');
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [platform, setPlatform] = useState<string>('Detecting...');
   const [isLoading, setIsLoading] = useState<boolean>(false);
-  const [serverResponse, setServerResponse] = useState<string>('');
-  const [printJobStatus, setPrintJobStatus] = useState<string>('');
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [loginError, setLoginError] = useState<string>('');
+  const [printJobStatus, setPrintJobStatus] = useState<string>('');
   const [showDebugUI, setShowDebugUI] = useState<boolean>(false);
   const [showScaleDebugUI, setShowScaleDebugUI] = useState<boolean>(false);
 
@@ -26,128 +24,94 @@ function App() {
     const ua = navigator.userAgent.toLowerCase();
     if (ua.includes('mac')) setPlatform('macOS');
     else if (ua.includes('win')) setPlatform('Windows');
-    else if (ua.includes('linux')) setPlatform('Linux');
     else setPlatform('Unknown');
 
-    // Listen for WebSocket status changes from Rust backend
-    const unlistenStatus = listen<string>('ws-status', (event) => {
-      console.log('WS Status:', event.payload);
-      if (event.payload === 'connected') {
-        setConnectionStatus('connected');
-      } else if (event.payload === 'disconnected') {
-        setConnectionStatus('disconnected');
-      }
-    });
+    const unlistenFns: Array<() => void> = [];
 
-    // Listen for WebSocket messages from Rust backend
-    const unlistenMessage = listen<string>('ws-message', (event) => {
-      console.log('WS Message:', event.payload);
+    (async () => {
+      // ws-status: "connected" | "disconnected" | "reconnecting:<N>" | "failed"
+      const unlistenStatus = await listen<string>('ws-status', (event) => {
+        const payload = event.payload;
+        if (payload === 'connected') {
+          setConnectionStatus('connected');
+        } else if (payload === 'disconnected') {
+          setConnectionStatus('disconnected');
+        } else if (payload.startsWith('reconnecting:')) {
+          setConnectionStatus('reconnecting');
+        } else if (payload === 'failed') {
+          setConnectionStatus('failed');
+        }
+      });
+      unlistenFns.push(unlistenStatus);
 
-      try {
-        const message = JSON.parse(event.payload);
-
-        // Check for AUTH_RESULT with "tokens matched" (lowercase type)
-        if (message.type === 'auth_result' && message.payload?.message === 'tokens matched') {
-          setServerResponse('✓ Authentication successful - Tokens matched!');
+      // auth-result: emitted by the backend after the server confirms auth
+      const unlistenAuth = await listen<AuthResult>('auth-result', (event) => {
+        if (event.payload.success) {
+          setIsAuthenticated(true);
           setConnectionStatus('connected');
         } else {
-          setServerResponse(event.payload);
+          setLoginError(event.payload.message ?? 'Authentication failed');
+          setConnectionStatus('error');
         }
-      } catch {
-        setServerResponse(event.payload);
-      }
-    });
+      });
+      unlistenFns.push(unlistenAuth);
 
-    // Cleanup listeners on unmount
-    return () => {
-      unlistenStatus.then(fn => fn());
-      unlistenMessage.then(fn => fn());
-    };
+      // print job outcomes emitted by process_print_job
+      const unlistenPrintSuccess = await listen<PrintSuccessEvent>('print-success', () => {
+        setPrintJobStatus('success');
+      });
+      unlistenFns.push(unlistenPrintSuccess);
+
+      const unlistenPrintError = await listen<PrintErrorEvent>('print-error', () => {
+        setPrintJobStatus('error');
+      });
+      unlistenFns.push(unlistenPrintError);
+    })();
+
+    return () => { unlistenFns.forEach(fn => fn()); };
   }, []);
 
-  const sendToServer = async () => {
+  const handleLogin = async () => {
     setIsLoading(true);
-    setServerResponse('');
-    setConnectionStatus('connecting');
+    setLoginError('');
+    setConnectionStatus('authenticating');
 
     try {
-      // First get the hello message from Rust backend
-      console.log('Step 1: Getting hello message...');
-      const helloMessage = await invoke<string>('greet', { name: 'World' });
-      console.log('Step 1 complete:', helloMessage);
-      setResponse(helloMessage);
+      const authUrl = await invoke<string>('get_auth_url');
+      await open(authUrl);
 
-      // Connect via Rust backend
-      console.log('Step 2: Connecting...');
-      const connectResult = await invoke<string>('connect');
-      console.log('Step 2 complete:', connectResult);
-      // Status will be updated via the ws-status event
+      const token = await invoke<string>('poll_for_token', {
+        maxAttempts: 30,
+        intervalMs: 2000,
+      });
 
-      // Send the hello message to the server
-      console.log('Step 3: Sending message...');
-      const sendResult = await invoke<string>('send_message', { message: helloMessage });
-      console.log('Step 3 complete:', sendResult);
-
+      if (token) {
+        setConnectionStatus('connecting');
+        await invoke<string>('connect_with_token', { token });
+        // isAuthenticated and connectionStatus are updated via auth-result event
+      } else {
+        setConnectionStatus('error');
+        setLoginError('Login timeout — no token received');
+      }
     } catch (error: unknown) {
-      console.error('Error occurred:', error);
       const errorMsg = error instanceof Error ? error.message : String(error);
-      setServerResponse(`Error: ${errorMsg}`);
+      setLoginError(`Login error: ${errorMsg}`);
       setConnectionStatus('error');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const disconnect = async () => {
+  const handleDisconnect = async () => {
     try {
       await invoke<string>('disconnect');
       setConnectionStatus('disconnected');
-      setServerResponse('');
+      setIsAuthenticated(false);
     } catch (error: unknown) {
       console.error('Disconnect error:', error);
     }
   };
 
-  const handleLogin = async () => {
-    console.log('Login button clicked');
-    setIsLoading(true);
-    setConnectionStatus('authenticating');
-
-    try {
-      // Fetch auth URL from config and open in browser
-      const authUrl = await invoke<string>('get_auth_url');
-      console.log('Opening browser to', authUrl);
-      await open(authUrl);
-      console.log('Browser opened successfully');
-      // Start polling for token
-      const token = await invoke<string>('poll_for_token', {
-        maxAttempts: 30,  // 60 seconds / 2 seconds = 30 attempts
-        intervalMs: 2000
-      });
-
-      if (token) {
-        setIsAuthenticated(true);
-        setConnectionStatus('connecting');
-
-        // Connect to WebSocket with token
-        const connectResult = await invoke<string>('connect_with_token', { token });
-        console.log('Connected with auth:', connectResult);
-        setConnectionStatus('connected');
-      } else {
-        setConnectionStatus('error');
-        setServerResponse('Login timeout - no token received');
-      }
-    } catch (error: unknown) {
-      console.error('Login error:', error);
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      setServerResponse(`Login error: ${errorMsg}`);
-      setConnectionStatus('error');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Show debug UI if requested
   if (showDebugUI) {
     return <DebugPrinter onBack={() => setShowDebugUI(false)} />;
   }
@@ -163,11 +127,13 @@ function App() {
       </header>
 
       <main>
+        {/* Authentication */}
         <div className="card">
           <h2>Authentication</h2>
           {!isAuthenticated ? (
             <>
               <p>Click the button to login via browser</p>
+              {loginError && <div className="error-message">{loginError}</div>}
               <button
                 onClick={handleLogin}
                 disabled={isLoading}
@@ -177,70 +143,27 @@ function App() {
               </button>
             </>
           ) : (
-            <p className="response-text">✓ Authenticated</p>
+            <div className="button-row">
+              <p className="response-text">✓ Authenticated</p>
+              <button onClick={handleDisconnect} className="secondary-btn">
+                Disconnect
+              </button>
+            </div>
           )}
         </div>
 
+        {/* Printers — only shown once authenticated */}
         {isAuthenticated && (
-          <>
-            <div className="card">
-              <h2>Connection Test</h2>
-              <p>Click the button to send a hello message to the server via WebSocket.</p>
-
-              <div className="button-row">
-                <button
-                  onClick={sendToServer}
-                  disabled={isLoading || connectionStatus === 'connected'}
-                  className="primary-btn"
-                >
-                  {isLoading ? 'Sending...' : 'Send Hello to Server'}
-                </button>
-                {connectionStatus === 'connected' && (
-                  <button
-                    onClick={disconnect}
-                    className="secondary-btn"
-                  >
-                    Disconnect
-                  </button>
-                )}
-              </div>
-
-              <div className="response-area">
-                <div className="message-row">
-                  <span className="label">Client:</span>
-                  {response ? (
-                    <span className={connectionStatus === 'error' ? 'error-text' : 'response-text'}>{response}</span>
-                  ) : (
-                    <span className="placeholder">Hello message will appear here...</span>
-                  )}
-                </div>
-                <div className="message-row">
-                  <span className="label">Server:</span>
-                  {serverResponse ? (
-                    <span className="response-text server-response">{serverResponse}</span>
-                  ) : (
-                    <span className="placeholder">Waiting for server response...</span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <PrinterCard onPrintJobStatusChange={setPrintJobStatus} />
-          </>
+          <PrinterCard onPrintJobStatusChange={setPrintJobStatus} />
         )}
 
+        {/* Debug tools */}
         <div className="card">
           <div className="button-row">
-            <button
-              onClick={() => setShowDebugUI(true)}
-              className="secondary-btn"
-            >
+            <button onClick={() => setShowDebugUI(true)} className="secondary-btn">
               Debug Printer Backend
             </button>
-            <button
-              onClick={() => setShowScaleDebugUI(true)}
-              className="secondary-btn"
-            >
+            <button onClick={() => setShowScaleDebugUI(true)} className="secondary-btn">
               Debug Scale
             </button>
           </div>
