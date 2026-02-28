@@ -91,12 +91,14 @@ impl AppState {
     pub fn with_config(connection: Arc<dyn Connection>, config: AppConfig) -> Self {
         let backend = crate::printer::create_backend();
 
+        let poll_interval = std::time::Duration::from_secs(config.printer_monitor_interval_secs);
+
         Self {
             connection,
             connection_status: RwLock::new(ConnectionStatus::default()),
             auth_token: RwLock::new(None),
             config: RwLock::new(config),
-            printer_monitor: PrinterMonitor::new(Arc::clone(&backend)),
+            printer_monitor: PrinterMonitor::new(Arc::clone(&backend), poll_interval),
             printer_backend: backend,
             scale: Arc::new(RwLock::new(ScaleState::default())),
             active_transfer: Arc::new(Mutex::new(None)),

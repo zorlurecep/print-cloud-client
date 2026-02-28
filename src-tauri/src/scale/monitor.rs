@@ -10,8 +10,6 @@ use tauri::{Emitter, Manager};
 use tokio::sync::RwLock;
 use tracing::{debug, info, trace, warn};
 
-const RECONNECT_POLL_INTERVAL: Duration = Duration::from_millis(5000);
-
 /// Start the scale monitor loop. Blocking — call from within
 /// `tokio::task::spawn_blocking`.
 ///
@@ -22,7 +20,9 @@ pub fn start_monitor(
     app_handle: tauri::AppHandle,
     state: Arc<RwLock<ScaleState>>,
     stop: Arc<AtomicBool>,
+    reconnect_interval_ms: u64,
 ) {
+    let reconnect_poll_interval = Duration::from_millis(reconnect_interval_ms);
     info!("Scale monitor starting");
 
     loop {
@@ -35,7 +35,7 @@ pub fn start_monitor(
             Ok(a) => a,
             Err(e) => {
                 warn!("Scale monitor: HidApi::new() failed: {e} — retrying");
-                thread::sleep(RECONNECT_POLL_INTERVAL);
+                thread::sleep(reconnect_poll_interval);
                 continue;
             }
         };
@@ -44,7 +44,7 @@ pub fn start_monitor(
             Ok(c) => c,
             Err(e) => {
                 debug!("Scale monitor: device not found ({e}) — retrying");
-                thread::sleep(RECONNECT_POLL_INTERVAL);
+                thread::sleep(reconnect_poll_interval);
                 continue;
             }
         };
@@ -225,7 +225,7 @@ pub fn start_monitor(
         }
 
         info!("Scale monitor: device lost, reconnecting");
-        thread::sleep(RECONNECT_POLL_INTERVAL);
+        thread::sleep(reconnect_poll_interval);
     }
 }
 

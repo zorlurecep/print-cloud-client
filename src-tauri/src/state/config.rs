@@ -28,6 +28,15 @@ pub struct AppConfig {
 
     /// Connection timeout in seconds
     pub connection_timeout_secs: u64,
+
+    /// Timeout waiting for all binary frames before a file_transfer_end, in seconds
+    pub file_transfer_timeout_secs: u64,
+
+    /// How often the printer monitor polls for changes, in seconds
+    pub printer_monitor_interval_secs: u64,
+
+    /// How long the scale monitor waits between reconnect attempts, in milliseconds
+    pub scale_reconnect_interval_ms: u64,
 }
 
 impl Default for AppConfig {
@@ -39,6 +48,9 @@ impl Default for AppConfig {
             reconnect_delay_secs: 5,
             heartbeat_interval_secs: 30,
             connection_timeout_secs: 10,
+            file_transfer_timeout_secs: 60,
+            printer_monitor_interval_secs: 5,
+            scale_reconnect_interval_ms: 5000,
         }
     }
 }

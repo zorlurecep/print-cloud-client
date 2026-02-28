@@ -14,12 +14,12 @@ pub struct PrinterMonitor {
 }
 
 impl PrinterMonitor {
-    /// Create a new printer monitor with the given backend
-    pub fn new(backend: Arc<dyn PrinterBackend>) -> Self {
+    /// Create a new printer monitor with the given backend and poll interval.
+    pub fn new(backend: Arc<dyn PrinterBackend>, poll_interval: Duration) -> Self {
         Self {
             backend,
             known_printers: Arc::new(Mutex::new(Vec::new())),
-            poll_interval: Duration::from_secs(5),
+            poll_interval,
         }
     }
 

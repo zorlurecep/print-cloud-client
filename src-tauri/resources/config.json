@@ -4,5 +4,8 @@
   "max_reconnect_attempts": 5,
   "reconnect_delay_secs": 5,
   "heartbeat_interval_secs": 30,
-  "connection_timeout_secs": 10
+  "connection_timeout_secs": 10,
+  "file_transfer_timeout_secs": 60,
+  "printer_monitor_interval_secs": 5,
+  "scale_reconnect_interval_ms": 5000
 }

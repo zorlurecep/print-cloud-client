@@ -156,10 +156,8 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
                 config.ws_url(),
                 config.auth_url()
             );
-            app.manage(AppState::with_config(
-                Arc::new(WebSocketConnection::new()),
-                config,
-            ));
+            let ws_connection = Arc::new(WebSocketConnection::new(config.heartbeat_interval_secs));
+            app.manage(AppState::with_config(ws_connection, config));
 
             // Start the printer monitor
             let app_handle = app.handle().clone();
@@ -170,12 +168,16 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
             });
 
             // Start the scale monitor
-            let scale_state = Arc::clone(&app.state::<AppState>().scale);
+            let app_state = app.state::<AppState>();
+            let scale_state = Arc::clone(&app_state.scale);
+            let scale_reconnect_ms = app_state.config.try_read()
+                .map(|c| c.scale_reconnect_interval_ms)
+                .unwrap_or(5000);
             let scale_app_handle = app.handle().clone();
             let scale_stop = Arc::new(AtomicBool::new(false));
             tauri::async_runtime::spawn(async move {
                 tokio::task::spawn_blocking(move || {
-                    scale::monitor::start_monitor(scale_app_handle, scale_state, scale_stop);
+                    scale::monitor::start_monitor(scale_app_handle, scale_state, scale_stop, scale_reconnect_ms);
                 })
                 .await
                 .ok();

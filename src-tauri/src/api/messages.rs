@@ -582,7 +582,8 @@ async fn handle_file_transfer_end(
     };
 
     if let Some(notify) = notify {
-        if tokio::time::timeout(tokio::time::Duration::from_secs(60), notify.notified())
+        let transfer_timeout_secs = app.state::<AppState>().config.read().await.file_transfer_timeout_secs;
+        if tokio::time::timeout(tokio::time::Duration::from_secs(transfer_timeout_secs), notify.notified())
             .await
             .is_err()
         {
