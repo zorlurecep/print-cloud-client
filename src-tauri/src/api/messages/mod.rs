@@ -13,7 +13,7 @@ pub use printer::send_printer_list;
 pub use transfer::handle_binary_frame;
 
 use tauri::AppHandle;
-use tracing::{debug, info, warn};
+use tracing::{debug, info, trace, warn};
 
 pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     let msg_type = message
@@ -30,7 +30,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
             debug!("[WS ←] Received | type=\"{}\"", msg_type);
         }
     }
-    debug!("[WS ←] Full message payload: {}", message);
+    trace!("[WS ←] Full message payload: {}", message);
 
     match msg_type {
         "print_job" => printer::handle_print_job(app, message).await,

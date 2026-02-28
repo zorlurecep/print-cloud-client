@@ -2,7 +2,7 @@ use crate::printer::PrinterInfo;
 use crate::protocol::{OutgoingMessage, PrinterListPayload};
 use crate::state::AppState;
 use tauri::{AppHandle, Emitter, Manager};
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, trace};
 
 use super::transfer::ContentProvider;
 use crate::api::file_ops::Base64DataUrl;
@@ -53,7 +53,7 @@ pub async fn handle_print_job(
         .and_then(|v| v.as_str())
         .ok_or_else(|| "Missing required field: payload.document.contentUrl".to_string())?;
 
-    debug!(
+    trace!(
         "[WS ←] print_job | printer=\"{}\" | contentUrl length={} chars",
         printer_location,
         content_url.len()

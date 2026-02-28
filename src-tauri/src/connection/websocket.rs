@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info, trace, warn};
 
 use super::traits::Connection;
 
@@ -60,7 +60,7 @@ impl Connection for WebSocketConnection {
         let ws_stream = match connect_async(url).await {
             Ok((stream, response)) => {
                 info!("[WS] Handshake successful | HTTP {}", response.status());
-                debug!("[WS] Response headers: {:?}", response.headers());
+                trace!("[WS] Response headers: {:?}", response.headers());
                 stream
             }
             Err(e) => {
@@ -102,7 +102,7 @@ impl Connection for WebSocketConnection {
                             msg_type,
                             text.len()
                         );
-                        debug!("[WS ←] Full payload: {}", text);
+                        trace!("[WS ←] Full payload: {}", text);
 
                         // Process inline (not spawned) to preserve message ordering.
                         // file_transfer_start must complete before binary frames are read,
@@ -221,10 +221,10 @@ impl Connection for WebSocketConnection {
                 if let Some(token) = v.get_mut("payload").and_then(|p| p.get_mut("token")) {
                     *token = serde_json::Value::String("[REDACTED]".to_string());
                 }
-                debug!("[WS →] Full payload: {}", v);
+                trace!("[WS →] Full payload: {}", v);
             }
         } else {
-            debug!("[WS →] Full payload: {}", message);
+            trace!("[WS →] Full payload: {}", message);
         }
 
         let mut sender_guard = self.sender.lock().await;
@@ -232,7 +232,7 @@ impl Connection for WebSocketConnection {
         if let Some(ref mut sender) = *sender_guard {
             match sender.send(Message::Text(message.clone())).await {
                 Ok(_) => {
-                    debug!("[WS →] Message sent successfully");
+                    trace!("[WS →] Message sent successfully");
                     Ok("Message sent".to_string())
                 }
                 Err(e) => {

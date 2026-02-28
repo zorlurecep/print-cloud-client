@@ -63,28 +63,20 @@ impl Base64DataUrl {
 impl ContentProvider for Base64DataUrl {
     async fn fetch_content(&self) -> Result<Vec<u8>, String> {
         use base64::Engine;
-        use tracing::{debug, info};
-
-        info!(
-            "[DATA] Decoding base64 PDF | data URL total length={} chars",
-            self.content_url.len()
-        );
+        use tracing::debug;
 
         let base64_content = self
             .content_url
             .strip_prefix("data:application/pdf;base64,")
             .ok_or_else(|| "Invalid data URL format".to_string())?;
 
-        debug!("[DATA] Base64 payload: {} chars", base64_content.len());
-
         let engine = base64::engine::general_purpose::STANDARD;
         let bytes = engine
             .decode(base64_content)
             .map_err(|e| format!("Failed to decode base64 content: {}", e))?;
 
-        info!(
-            "[DATA] PDF decoded successfully | {} bytes ({:.1} KB)",
-            bytes.len(),
+        debug!(
+            "[DATA] PDF decoded | {:.1} KB",
             bytes.len() as f64 / 1024.0
         );
 
