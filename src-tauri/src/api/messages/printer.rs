@@ -1,0 +1,140 @@
+use crate::printer::PrinterInfo;
+use crate::protocol::{OutgoingMessage, PrinterListPayload};
+use crate::state::AppState;
+use tauri::{AppHandle, Emitter, Manager};
+use tracing::{debug, error, info};
+
+use super::transfer::ContentProvider;
+use crate::api::file_ops::Base64DataUrl;
+
+/// Build and send the current printer list to the cloud.
+pub async fn send_printer_list(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let printers: Vec<PrinterInfo> = state
+        .printer_backend
+        .list_printers()
+        .map_err(|e| format!("Failed to list printers: {}", e))?;
+
+    let count = printers.len();
+    let names: Vec<String> = printers.iter().map(|p| p.name.clone()).collect();
+    let msg = OutgoingMessage::PrinterList {
+        payload: PrinterListPayload { printers },
+    };
+    state.connection.send_message(msg.to_json()).await?;
+    info!("[WS →] Sent printer_list | {} printers: {:?}", count, names);
+    Ok(())
+}
+
+pub async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
+    info!("[WS ←] request_printers received");
+    send_printer_list(app).await
+}
+
+pub async fn handle_force_get_printers(app: &AppHandle) -> Result<(), String> {
+    info!("[WS ←] force_get_printers received — performing forced printer refresh");
+    send_printer_list(app).await
+}
+
+pub async fn handle_print_job(
+    app: &AppHandle,
+    message: serde_json::Value,
+) -> Result<(), String> {
+    let printer_location = message
+        .get("payload")
+        .and_then(|p| p.get("target"))
+        .and_then(|t| t.get("location"))
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing required field: payload.target.location".to_string())?;
+
+    let content_url = message
+        .get("payload")
+        .and_then(|p| p.get("document"))
+        .and_then(|d| d.get("contentUrl"))
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing required field: payload.document.contentUrl".to_string())?;
+
+    debug!(
+        "[WS ←] print_job | printer=\"{}\" | contentUrl length={} chars",
+        printer_location,
+        content_url.len()
+    );
+
+    let content_provider = Base64DataUrl::from_pdf(content_url.to_string()).map_err(|e| {
+        error!("Failed to create content provider: {}", e);
+        e
+    })?;
+
+    process_print_job(app, printer_location, Box::new(content_provider)).await
+}
+
+pub async fn process_print_job(
+    app: &AppHandle,
+    printer_id: &str,
+    content_provider: Box<dyn ContentProvider>,
+) -> Result<(), String> {
+    use std::path::Path;
+
+    info!("[PRINT] Processing print job | printer=\"{}\"", printer_id);
+
+    let pdf_bytes = content_provider.fetch_content().await.map_err(|e| {
+        error!(
+            "[PRINT] Failed to fetch content for printer \"{}\": {}",
+            printer_id, e
+        );
+        e
+    })?;
+
+    info!(
+        "[PRINT] Content fetched | printer=\"{}\" | {} bytes ({:.1} KB)",
+        printer_id,
+        pdf_bytes.len(),
+        pdf_bytes.len() as f64 / 1024.0
+    );
+
+    let file_path = std::env::temp_dir().join(format!("print_job_{}.pdf", uuid::Uuid::new_v4()));
+
+    debug!("[PRINT] Writing PDF to temp file: {}", file_path.display());
+
+    std::fs::write(&file_path, &pdf_bytes).map_err(|e| {
+        error!("[PRINT] Failed to write temp file: {}", e);
+        format!("Failed to write PDF file: {}", e)
+    })?;
+
+    let state = app.state::<AppState>();
+
+    debug!("[PRINT] Submitting to spooler | printer=\"{}\"", printer_id);
+
+    match state
+        .printer_backend
+        .print_file(printer_id, Path::new(&file_path))
+    {
+        Ok(job_id) => {
+            info!(
+                "[PRINT] Job submitted | printer=\"{}\" | jobId=\"{}\"",
+                printer_id, job_id
+            );
+            let _ = app.emit(
+                "print-success",
+                &serde_json::json!({
+                    "printer": printer_id,
+                    "jobId":   job_id.to_string(),
+                }),
+            );
+            let _ = std::fs::remove_file(&file_path);
+            Ok(())
+        }
+        Err(e) => {
+            error!(
+                "[PRINT] Job failed | printer=\"{}\" | error: {}",
+                printer_id, e
+            );
+            let _ = std::fs::remove_file(&file_path);
+            let error_msg = format!("Failed to print on {}: {}", printer_id, e);
+            let _ = app.emit(
+                "print-error",
+                &serde_json::json!({ "printer": printer_id, "error": error_msg.clone() }),
+            );
+            Err(error_msg)
+        }
+    }
+}
