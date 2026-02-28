@@ -1,6 +1,6 @@
 // hardware/printer/backends/macos.rs
 
-use crate::hardware::printer::{
+use crate::printer::{
     JobId, PrinterDiscovery, PrinterError, PrinterInfo, PrinterOperations, Result,
 };
 use cups_rs::bindings::cups_ptype_e_CUPS_PRINTER_LOCAL;

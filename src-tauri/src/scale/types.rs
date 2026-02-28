@@ -1,5 +1,4 @@
 use chrono::{DateTime, Utc};
-use serde::Serialize;
 use tokio::sync::oneshot;
 
 pub const DYMO_VID: u16 = 0x0922;
@@ -14,8 +13,8 @@ pub struct ScaleInfo {
     pub path: String,
 }
 
-// Pounds is kept so that protocol.rs (copied verbatim) compiles — byte 0x0C maps to it.
-// The Dymo MS10/M25 does not emit Pounds in practice; monitor.rs treats it as noise.
+// Pounds is kept so that the DYMO HID protocol byte (0x0C) has a mapping.
+// The MS10/M25 does not emit Pounds in practice; the monitor treats it as noise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WeightUnit {
     Grams,
@@ -60,6 +59,7 @@ impl std::fmt::Display for ScaleStatus {
     }
 }
 
+/// Raw weight reading from the scale hardware.
 #[derive(Debug, Clone)]
 pub struct WeightReading {
     pub status: ScaleStatus,
@@ -75,19 +75,20 @@ impl WeightReading {
 }
 
 // ---------------------------------------------------------------------------
-// Tauri integration state
+// Application-level scale state
 // ---------------------------------------------------------------------------
 
+/// Shared mutable state for the scale subsystem.
 pub struct ScaleState {
     pub connected: bool,
     pub streaming: bool,
     pub stream_id: Option<String>,
     pub last_reading: Option<WeightReading>,
-    /// Filled by scale_read command; consumed by the monitor when a stable reading arrives.
+    /// Filled by `scale_read` command; consumed by the monitor on next stable reading.
     pub pending_read: Option<oneshot::Sender<WeightReading>>,
-    /// Set when streaming is initiated from the cloud (WS scale_stream_start).
-    /// The monitor sends each reading here; the WS handler forwards them to PCS.
-    pub ws_tx: Option<tokio::sync::mpsc::UnboundedSender<ScaleReadingPayload>>,
+    /// Set when streaming is initiated from the cloud (`scale_stream_start`).
+    /// The monitor sends each reading here; the WS handler forwards them to the cloud.
+    pub ws_tx: Option<tokio::sync::mpsc::UnboundedSender<crate::protocol::ScaleReading>>,
 }
 
 impl Default for ScaleState {
@@ -101,31 +102,4 @@ impl Default for ScaleState {
             ws_tx: None,
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Tauri event payloads
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ScaleStatusPayload {
-    pub connected: bool,
-    pub streaming: bool,
-    pub stream_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ScaleReadingPayload {
-    pub weight: f64,
-    pub unit: String,      // "g" | "oz" | "kg" | "lb"
-    pub status: String,    // "stable" | "zero" | "in_motion" | "over_limit" | "fault" | "under_zero"
-    pub stream_id: Option<String>,
-    pub timestamp: String, // ISO-8601
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct ScaleErrorPayload {
-    pub code: String,      // "READ_ERROR" | "TIMEOUT" | "DEVICE_NOT_FOUND"
-    pub message: String,
-    pub stream_id: Option<String>,
 }

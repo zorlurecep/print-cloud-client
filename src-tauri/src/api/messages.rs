@@ -3,8 +3,12 @@
 //! Routes incoming WebSocket messages to appropriate handlers.
 
 use crate::api::transfer::ActiveTransfer;
-use crate::hardware::printer::PrinterInfo;
-use crate::scale::monitor::reading_to_payload;
+use crate::printer::PrinterInfo;
+use crate::protocol::{
+    AuthPayload, FileTransferAck, LogsResponse, OutgoingMessage, PrinterListPayload,
+    ScaleConnectionState, ScaleReadError, ScaleReading,
+};
+use crate::scale::monitor::reading_to_canonical;
 use crate::state::AppState;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -19,44 +23,21 @@ use super::file_ops::{Base64DataUrl, ContentProvider, StreamedFile};
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-/// Serialize a single printer into the JSON shape sent to the cloud.
-fn printer_to_cloud_json(p: &PrinterInfo) -> serde_json::Value {
-    serde_json::json!({
-        "osId":      p.name,
-        "name":      p.name,
-        "driver":    serde_json::Value::Null,
-        "status":    format!("{:?}", p.state),
-        "isDefault": p.is_default
-    })
-}
-
-/// Build the `printer_list` WebSocket message body from a slice of printers.
-pub fn build_printer_list_message(printers: &[PrinterInfo]) -> String {
-    let list: Vec<serde_json::Value> = printers.iter().map(printer_to_cloud_json).collect();
-    serde_json::json!({
-        "type": "printer_list",
-        "payload": { "printers": list }
-    })
-    .to_string()
-}
-
-/// Fetch the current printer list and send it to the cloud over the WebSocket.
-async fn send_printer_list(app: &AppHandle) -> Result<(), String> {
+/// Build and send the current printer list to the cloud.
+pub async fn send_printer_list(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
-    let printers = state
+    let printers: Vec<PrinterInfo> = state
         .printer_backend
         .list_printers()
         .map_err(|e| format!("Failed to list printers: {}", e))?;
 
-    let names: Vec<&str> = printers.iter().map(|p| p.name.as_str()).collect();
-    let message = build_printer_list_message(&printers);
-
-    state.connection.send_message(message).await?;
-    info!(
-        "[WS →] Sent printer_list | {} printers: {:?}",
-        names.len(),
-        names
-    );
+    let count = printers.len();
+    let names: Vec<String> = printers.iter().map(|p| p.name.clone()).collect();
+    let msg = OutgoingMessage::PrinterList {
+        payload: PrinterListPayload { printers },
+    };
+    state.connection.send_message(msg.to_json()).await?;
+    info!("[WS →] Sent printer_list | {} printers: {:?}", count, names);
     Ok(())
 }
 
@@ -64,7 +45,6 @@ async fn send_printer_list(app: &AppHandle) -> Result<(), String> {
 // Message router
 // ---------------------------------------------------------------------------
 
-/// Route an incoming WebSocket text message to the appropriate handler.
 pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     let msg_type = message
         .get("type")
@@ -123,22 +103,18 @@ async fn handle_welcome(app: &AppHandle, message: serde_json::Value) -> Result<(
     if let Some(token) = state.get_auth_token().await {
         let device_name = crate::connection::commands::get_device_name();
         let machine_id = crate::connection::commands::get_machine_id(app);
-        let auth_message = serde_json::json!({
-            "type": "auth",
-            "payload": {
-                "token":      token,
-                "deviceName": device_name,
-                "machineId":  machine_id
-            }
-        });
         info!(
             "[WS →] Sending auth | deviceName=\"{}\" | machineId=\"{}\"",
             device_name, machine_id
         );
-        state
-            .connection
-            .send_message(serde_json::to_string(&auth_message).map_err(|e| e.to_string())?)
-            .await?;
+        let msg = OutgoingMessage::Auth {
+            payload: AuthPayload {
+                token,
+                device_name,
+                machine_id,
+            },
+        };
+        state.connection.send_message(msg.to_json()).await?;
         state
             .set_connection_status(crate::state::ConnectionStatus::Authenticating)
             .await;
@@ -172,15 +148,17 @@ async fn handle_auth_result(app: &AppHandle, message: serde_json::Value) -> Resu
             serde_json::json!({ "success": true, "deviceId": device_id }),
         );
 
-        // Send scale status and printer list now that auth is confirmed.
         let state = app.state::<AppState>();
 
         let scale_connected = state.scale.read().await.connected;
-        let scale_msg = serde_json::json!({
-            "type": "scale_status",
-            "payload": { "connected": scale_connected }
-        });
-        if let Err(e) = state.connection.send_message(scale_msg.to_string()).await {
+        let scale_msg = OutgoingMessage::ScaleStatus {
+            payload: ScaleConnectionState {
+                connected: scale_connected,
+                streaming: false,
+                stream_id: None,
+            },
+        };
+        if let Err(e) = state.connection.send_message(scale_msg.to_json()).await {
             warn!("[WS →] Failed to send scale_status after auth: {}", e);
         } else {
             info!(
@@ -236,7 +214,7 @@ async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result
         .ok_or_else(|| "Missing required field: payload.document.contentUrl".to_string())?;
 
     debug!(
-        "[WS ←] print_job details | printer=\"{}\" | contentUrl length={} chars",
+        "[WS ←] print_job | printer=\"{}\" | contentUrl length={} chars",
         printer_location,
         content_url.len()
     );
@@ -278,27 +256,33 @@ async fn handle_scale_read_request(
         let s = state.scale.read().await;
         if !s.connected {
             warn!("[WS] scale_read_request: DEVICE_NOT_CONNECTED");
-            let msg = serde_json::json!({
-                "type": "scale_error",
-                "payload": { "code": "DEVICE_NOT_CONNECTED", "message": "Scale device is not connected", "stream_id": null },
-                "request_id": request_id
-            });
+            let msg = OutgoingMessage::ScaleError {
+                payload: ScaleReadError {
+                    code: "DEVICE_NOT_CONNECTED".to_string(),
+                    message: "Scale device is not connected".to_string(),
+                    stream_id: None,
+                },
+                request_id,
+            };
             return state
                 .connection
-                .send_message(msg.to_string())
+                .send_message(msg.to_json())
                 .await
                 .map(|_| ());
         }
         if s.pending_read.is_some() {
             warn!("[WS] scale_read_request: READ_ALREADY_PENDING");
-            let msg = serde_json::json!({
-                "type": "scale_error",
-                "payload": { "code": "READ_ALREADY_PENDING", "message": "A scale read is already in progress", "stream_id": null },
-                "request_id": request_id
-            });
+            let msg = OutgoingMessage::ScaleError {
+                payload: ScaleReadError {
+                    code: "READ_ALREADY_PENDING".to_string(),
+                    message: "A scale read is already in progress".to_string(),
+                    stream_id: None,
+                },
+                request_id,
+            };
             return state
                 .connection
-                .send_message(msg.to_string())
+                .send_message(msg.to_json())
                 .await
                 .map(|_| ());
         }
@@ -309,23 +293,19 @@ async fn handle_scale_read_request(
 
     match tokio::time::timeout(tokio::time::Duration::from_millis(timeout_ms), rx).await {
         Ok(Ok(reading)) => {
-            let payload = reading_to_payload(&reading, None);
+            let canonical = reading_to_canonical(&reading);
             info!(
                 "[WS →] scale_reading | request_id={:?} weight={} {}",
-                request_id, payload.weight, payload.unit
+                request_id, canonical.weight, canonical.unit
             );
-            let msg = serde_json::json!({
-                "type": "scale_reading",
-                "payload": {
-                    "weight": payload.weight, "unit": payload.unit,
-                    "status": payload.status, "timestamp": payload.timestamp,
-                    "stream_id": null
-                },
-                "request_id": request_id
-            });
+            let msg = OutgoingMessage::ScaleReading {
+                payload: canonical,
+                request_id,
+                stream_id: None,
+            };
             state
                 .connection
-                .send_message(msg.to_string())
+                .send_message(msg.to_json())
                 .await
                 .map(|_| ())
         }
@@ -335,14 +315,17 @@ async fn handle_scale_read_request(
                 "[WS →] scale_error SCALE_TIMEOUT | request_id={:?}",
                 request_id
             );
-            let msg = serde_json::json!({
-                "type": "scale_error",
-                "payload": { "code": "SCALE_TIMEOUT", "message": "Scale read timed out", "stream_id": null },
-                "request_id": request_id
-            });
+            let msg = OutgoingMessage::ScaleError {
+                payload: ScaleReadError {
+                    code: "SCALE_TIMEOUT".to_string(),
+                    message: "Scale read timed out".to_string(),
+                    stream_id: None,
+                },
+                request_id,
+            };
             state
                 .connection
-                .send_message(msg.to_string())
+                .send_message(msg.to_json())
                 .await
                 .map(|_| ())
         }
@@ -375,8 +358,7 @@ async fn handle_scale_stream_start(
         return Ok(());
     }
 
-    let (ws_tx, mut ws_rx) =
-        tokio::sync::mpsc::unbounded_channel::<crate::scale::types::ScaleReadingPayload>();
+    let (ws_tx, mut ws_rx) = tokio::sync::mpsc::unbounded_channel::<ScaleReading>();
 
     {
         let mut s = state.scale.write().await;
@@ -394,15 +376,12 @@ async fn handle_scale_stream_start(
     let sid = stream_id.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(reading) = ws_rx.recv().await {
-            let msg = serde_json::json!({
-                "type": "scale_reading",
-                "payload": {
-                    "weight": reading.weight, "unit": reading.unit,
-                    "status": reading.status, "timestamp": reading.timestamp,
-                    "stream_id": sid
-                }
-            });
-            if let Err(e) = connection.send_message(msg.to_string()).await {
+            let msg = OutgoingMessage::ScaleReading {
+                payload: reading,
+                request_id: None,
+                stream_id: Some(sid.clone()),
+            };
+            if let Err(e) = connection.send_message(msg.to_json()).await {
                 warn!(
                     "[WS →] scale_reading forward failed (stream_id={}): {}",
                     sid, e
@@ -468,7 +447,6 @@ pub async fn handle_binary_frame(app: &AppHandle, bytes: Vec<u8>) -> Result<(), 
         transfer.hasher.update(&bytes);
         transfer.bytes_written += chunk_len;
 
-        // Log progress every 4 MB
         const LOG_INTERVAL: u64 = 4 * 1024 * 1024;
         let written = transfer.bytes_written;
         let expected = transfer.expected_size;
@@ -585,9 +563,6 @@ async fn handle_file_transfer_end(
 
     let state = app.state::<AppState>();
 
-    // Messages are processed inline in the WS read loop, so by the time
-    // file_transfer_end is handled all binary frames have already been awaited.
-    // The Notify path below is a safety net for any unexpected out-of-order delivery.
     let notify = {
         let guard = state.active_transfer.lock().await;
         match &*guard {
@@ -669,13 +644,15 @@ async fn handle_file_transfer_end(
         "hash_mismatch"
     };
 
-    let ack = serde_json::json!({
-        "type": "file_transfer_ack",
-        "payload": { "transferId": transfer_id, "status": status }
-    });
+    let ack = OutgoingMessage::FileTransferAck {
+        payload: FileTransferAck {
+            transfer_id: transfer_id.clone(),
+            status: status.to_string(),
+        },
+    };
     state
         .connection
-        .send_message(ack.to_string())
+        .send_message(ack.to_json())
         .await
         .map_err(|e| {
             error!("[TRANSFER] Failed to send ACK: {}", e);
@@ -716,36 +693,37 @@ async fn handle_get_logs(app: &AppHandle, message: serde_json::Value) -> Result<
 
     let state = app.state::<AppState>();
 
-    match super::logs::read_recent_logs(app, max_lines) {
+    let msg = match super::logs::read_recent_logs(app, max_lines) {
         Ok((lines, filename)) => {
-            let total_lines = lines.len();
-            info!(
-                "[WS →] logs_response | file={} lines={}",
-                filename, total_lines
-            );
-            let response = serde_json::json!({
-                "type": "logs_response",
-                "payload": { "lines": lines, "file": filename, "total_lines": total_lines }
-            });
-            state
-                .connection
-                .send_message(response.to_string())
-                .await
-                .map(|_| ())
+            let total = lines.len();
+            info!("[WS →] logs_response | file={} lines={}", filename, total);
+            OutgoingMessage::LogsResponse {
+                payload: LogsResponse {
+                    lines,
+                    file: Some(filename),
+                    total_lines: total,
+                    error: None,
+                },
+            }
         }
         Err(e) => {
             warn!("[WS] get_logs failed: {}", e);
-            let response = serde_json::json!({
-                "type": "logs_response",
-                "payload": { "lines": [], "file": null, "total_lines": 0, "error": e }
-            });
-            state
-                .connection
-                .send_message(response.to_string())
-                .await
-                .map(|_| ())
+            OutgoingMessage::LogsResponse {
+                payload: LogsResponse {
+                    lines: vec![],
+                    file: None,
+                    total_lines: 0,
+                    error: Some(e),
+                },
+            }
         }
-    }
+    };
+
+    state
+        .connection
+        .send_message(msg.to_json())
+        .await
+        .map(|_| ())
 }
 
 // ---------------------------------------------------------------------------

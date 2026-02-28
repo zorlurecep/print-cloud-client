@@ -1,8 +1,6 @@
-use crate::scale::device::{ScaleConnection, ScaleError};
-use crate::scale::types::{
-    ScaleErrorPayload, ScaleReadingPayload, ScaleState, ScaleStatus, ScaleStatusPayload,
-    WeightReading, WeightUnit,
-};
+use crate::protocol::{ScaleConnectionState, ScaleReading, ScaleReadError};
+use crate::scale::backends::dymo::{ScaleConnection, ScaleError};
+use crate::scale::types::{ScaleState, ScaleStatus, WeightReading, WeightUnit};
 use hidapi::HidApi;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,10 +12,10 @@ use tracing::{debug, info, trace, warn};
 
 const RECONNECT_POLL_INTERVAL: Duration = Duration::from_millis(5000);
 
-/// Start the scale monitor loop. This is a blocking function intended to be
-/// called from within `tokio::task::spawn_blocking`.
+/// Start the scale monitor loop. Blocking — call from within
+/// `tokio::task::spawn_blocking`.
 ///
-/// Two-loop reconnect pattern (mirrors PoC stream.rs):
+/// Two-loop reconnect pattern:
 ///   Outer loop — device acquisition / reconnect
 ///   Inner loop — continuous read until device error
 pub fn start_monitor(
@@ -27,18 +25,16 @@ pub fn start_monitor(
 ) {
     info!("Scale monitor starting");
 
-    // Outer loop: connection lifecycle
     loop {
         if stop.load(Ordering::Relaxed) {
             info!("Scale monitor: stop flag set, exiting");
             return;
         }
 
-        // HidApi must be created fresh on each reconnect attempt.
         let api = match HidApi::new() {
             Ok(a) => a,
             Err(e) => {
-                warn!("Scale monitor: HidApi::new() failed: {e} — retrying in 500 ms");
+                warn!("Scale monitor: HidApi::new() failed: {e} — retrying");
                 thread::sleep(RECONNECT_POLL_INTERVAL);
                 continue;
             }
@@ -47,8 +43,7 @@ pub fn start_monitor(
         let conn = match ScaleConnection::open_first(&api) {
             Ok(c) => c,
             Err(e) => {
-                // Device not yet present — wait silently and retry.
-                debug!("Scale monitor: device not found ({e}) — retrying in 500 ms");
+                debug!("Scale monitor: device not found ({e}) — retrying");
                 thread::sleep(RECONNECT_POLL_INTERVAL);
                 continue;
             }
@@ -60,35 +55,44 @@ pub fn start_monitor(
         {
             let mut s = state.blocking_write();
             s.connected = true;
-            let payload = ScaleStatusPayload {
+            let payload = ScaleConnectionState {
                 connected: true,
                 streaming: s.streaming,
                 stream_id: s.stream_id.clone(),
             };
-            debug!("Scale monitor: emitting scale_status connected=true streaming={}", payload.streaming);
-            if let Err(e) = app_handle.emit("scale_status", payload) {
+            debug!(
+                "Scale monitor: emitting scale_status connected=true streaming={}",
+                payload.streaming
+            );
+            if let Err(e) = app_handle.emit("scale_status", &payload) {
                 warn!("Scale monitor: failed to emit scale_status: {e}");
             }
         }
 
-        // Notify PCS that the scale is connected — only if WS session is up.
-        // If not yet connected, auth_result handler will report current scale state.
+        // Notify cloud that scale is connected — only if WS session is up.
+        // If not yet authenticated, auth_result handler will report current state.
         {
             let app = app_handle.clone();
             tauri::async_runtime::spawn(async move {
                 let state = app.state::<crate::state::AppState>();
-                if !matches!(state.get_connection_status().await, crate::state::ConnectionStatus::Connected) {
-                    debug!("Scale monitor: WS not connected yet — skipping scale_status send (auth_result will cover it)");
+                if !matches!(
+                    state.get_connection_status().await,
+                    crate::state::ConnectionStatus::Connected
+                ) {
+                    debug!("Scale monitor: WS not connected yet — skipping scale_status send");
                     return;
                 }
-                let msg = serde_json::json!({
-                    "type": "scale_status",
-                    "payload": { "connected": true }
-                });
-                if let Err(e) = state.connection.send_message(msg.to_string()).await {
-                    warn!("Scale monitor: failed to send scale_status connected=true to PCS: {e}");
+                let msg = crate::protocol::OutgoingMessage::ScaleStatus {
+                    payload: ScaleConnectionState {
+                        connected: true,
+                        streaming: false,
+                        stream_id: None,
+                    },
+                };
+                if let Err(e) = state.connection.send_message(msg.to_json()).await {
+                    warn!("Scale monitor: failed to send scale_status connected=true: {e}");
                 } else {
-                    info!("Scale monitor: sent scale_status connected=true to PCS");
+                    info!("Scale monitor: sent scale_status connected=true to cloud");
                 }
             });
         }
@@ -102,13 +106,11 @@ pub fn start_monitor(
 
             match conn.read_weight() {
                 Err(ScaleError::Timeout) => {
-                    // Normal: no data within the 2 s timeout window.
                     trace!("Scale monitor: read timeout (no data) — continuing");
                     continue;
                 }
 
                 Err(e) => {
-                    // Any other error means the device is gone.
                     warn!("Scale monitor: read error — device disconnected: {e}");
                     let stream_id = {
                         let mut s = state.blocking_write();
@@ -116,57 +118,57 @@ pub fn start_monitor(
                         s.connected = false;
                         s.streaming = false;
                         s.stream_id = None;
-                        s.ws_tx = None; // Drop sender — ends the WS forward task.
+                        s.ws_tx = None;
                         sid
                     };
 
-                    if let Err(e) = app_handle.emit(
-                        "scale_status",
-                        ScaleStatusPayload {
-                            connected: false,
-                            streaming: false,
-                            stream_id: None,
-                        },
-                    ) {
+                    let disconnected = ScaleConnectionState {
+                        connected: false,
+                        streaming: false,
+                        stream_id: None,
+                    };
+                    if let Err(e) = app_handle.emit("scale_status", &disconnected) {
                         warn!("Scale monitor: failed to emit scale_status disconnect: {e}");
                     }
 
-                    // Notify PCS that the scale disconnected — only if WS session is up.
+                    // Notify cloud of disconnection.
                     {
                         let app = app_handle.clone();
                         tauri::async_runtime::spawn(async move {
                             let state = app.state::<crate::state::AppState>();
-                            if !matches!(state.get_connection_status().await, crate::state::ConnectionStatus::Connected) {
-                                debug!("Scale monitor: WS not connected — skipping scale_status disconnect send");
+                            if !matches!(
+                                state.get_connection_status().await,
+                                crate::state::ConnectionStatus::Connected
+                            ) {
                                 return;
                             }
-                            let msg = serde_json::json!({
-                                "type": "scale_status",
-                                "payload": { "connected": false }
-                            });
-                            if let Err(e) = state.connection.send_message(msg.to_string()).await {
-                                warn!("Scale monitor: failed to send scale_status connected=false to PCS: {e}");
+                            let msg = crate::protocol::OutgoingMessage::ScaleStatus {
+                                payload: ScaleConnectionState {
+                                    connected: false,
+                                    streaming: false,
+                                    stream_id: None,
+                                },
+                            };
+                            if let Err(e) = state.connection.send_message(msg.to_json()).await {
+                                warn!("Scale monitor: failed to send scale_status disconnected: {e}");
                             } else {
-                                info!("Scale monitor: sent scale_status connected=false to PCS");
+                                info!("Scale monitor: sent scale_status connected=false to cloud");
                             }
                         });
                     }
 
-                    if let Err(e) = app_handle.emit(
-                        "scale_error",
-                        ScaleErrorPayload {
-                            code: "READ_ERROR".to_string(),
-                            message: e.to_string(),
-                            stream_id,
-                        },
-                    ) {
+                    let error_payload = ScaleReadError {
+                        code: "READ_ERROR".to_string(),
+                        message: e.to_string(),
+                        stream_id,
+                    };
+                    if let Err(e) = app_handle.emit("scale_error", &error_payload) {
                         warn!("Scale monitor: failed to emit scale_error: {e}");
                     }
                     break;
                 }
 
                 Ok(reading) => {
-                    // Filter unit-transition noise (matches PoC behaviour).
                     if matches!(reading.unit, WeightUnit::Unknown(_)) {
                         trace!("Scale monitor: skipping Unknown unit reading");
                         continue;
@@ -174,23 +176,26 @@ pub fn start_monitor(
 
                     trace!(
                         "Scale monitor: reading — status={:?} value={} unit={:?}",
-                        reading.status, reading.value, reading.unit,
+                        reading.status,
+                        reading.value,
+                        reading.unit,
                     );
 
                     let (streaming, stream_id, has_pending, ws_tx) = {
                         let s = state.blocking_read();
-                        (s.streaming, s.stream_id.clone(), s.pending_read.is_some(), s.ws_tx.clone())
+                        (
+                            s.streaming,
+                            s.stream_id.clone(),
+                            s.pending_read.is_some(),
+                            s.ws_tx.clone(),
+                        )
                     };
 
-                    // Persist the latest reading.
                     {
                         let mut s = state.blocking_write();
                         s.last_reading = Some(reading.clone());
 
-                        // Resolve a waiting scale_read command if one exists.
                         if let Some(tx) = s.pending_read.take() {
-                            // Drop the write lock before sending to avoid any lock
-                            // ordering issues with the command side.
                             drop(s);
                             debug!(
                                 "Scale monitor: resolving pending scale_read status={:?} value={}",
@@ -200,28 +205,26 @@ pub fn start_monitor(
                         }
                     }
 
-                    // Emit to frontend and/or forward to WS if streaming is active.
                     if streaming {
                         debug!(
                             "Scale monitor: emitting scale_reading stream_id={:?} status={:?} value={}",
                             stream_id, reading.status, reading.value,
                         );
-                        let payload = reading_to_payload(&reading, stream_id);
-                        if let Err(e) = app_handle.emit("scale_reading", payload.clone()) {
+                        let canonical = reading_to_canonical(&reading);
+                        if let Err(e) = app_handle.emit("scale_reading", &canonical) {
                             warn!("Scale monitor: failed to emit scale_reading: {e}");
                         }
-                        // Forward to WS channel if stream was initiated from the cloud.
                         if let Some(tx) = &ws_tx {
-                            let _ = tx.send(payload);
+                            let _ = tx.send(canonical);
                         }
                     }
 
-                    let _ = (has_pending, streaming); // suppress unused warnings
+                    let _ = (has_pending, streaming);
                 }
             }
         }
 
-        info!("Scale monitor: device lost, reconnecting in 500 ms");
+        info!("Scale monitor: device lost, reconnecting");
         thread::sleep(RECONNECT_POLL_INTERVAL);
     }
 }
@@ -230,11 +233,10 @@ pub fn start_monitor(
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// Convert a WeightReading to a ScaleReadingPayload, applying the same
-/// display-value conversion as the PoC's main.rs.
-pub fn reading_to_payload(reading: &WeightReading, stream_id: Option<String>) -> ScaleReadingPayload {
+/// Convert a raw [`WeightReading`] into the canonical [`ScaleReading`] wire type,
+/// applying display-value normalisation (g→kg at ≥1000 g, oz→lb at ≥16 oz).
+pub fn reading_to_canonical(reading: &WeightReading) -> ScaleReading {
     let (weight, unit) = display_value(reading);
-
     let status = match &reading.status {
         ScaleStatus::Fault => "fault",
         ScaleStatus::Zero => "zero",
@@ -246,19 +248,14 @@ pub fn reading_to_payload(reading: &WeightReading, stream_id: Option<String>) ->
     }
     .to_string();
 
-    ScaleReadingPayload {
+    ScaleReading {
         weight,
         unit,
         status,
-        stream_id,
         timestamp: reading.timestamp.to_rfc3339(),
     }
 }
 
-/// Apply the PoC display-value conversion:
-///   Grams  ≥ 1000 → kg
-///   Ounces ≥ 16   → lb
-///   Otherwise     → value as-is, unit string from WeightUnit
 fn display_value(reading: &WeightReading) -> (f64, String) {
     match &reading.unit {
         WeightUnit::Grams if reading.value >= 1000.0 => (reading.value / 1000.0, "kg".to_string()),

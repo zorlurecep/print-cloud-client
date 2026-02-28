@@ -146,9 +146,9 @@ impl Connection for WebSocketConnection {
                 interval.tick().await;
                 let mut sender_guard = ws_sender_heartbeat.lock().await;
                 if let Some(ref mut sender) = *sender_guard {
-                    let heartbeat_msg = r#"{"type":"heartbeat"}"#;
+                    let heartbeat_msg = crate::protocol::OutgoingMessage::Heartbeat.to_json();
                     info!("[WS →] Sending heartbeat");
-                    match sender.send(Message::Text(heartbeat_msg.to_string())).await {
+                    match sender.send(Message::Text(heartbeat_msg)).await {
                         Ok(_) => {
                             debug!("[WS →] Heartbeat sent successfully");
                         }

@@ -1,4 +1,4 @@
-use crate::scale::protocol::{parse_report, ParseError};
+use super::protocol::{parse_report, ParseError};
 use crate::scale::types::{ScaleInfo, WeightReading, DYMO_PID, DYMO_VID};
 use hidapi::{HidApi, HidDevice, HidError};
 use thiserror::Error;

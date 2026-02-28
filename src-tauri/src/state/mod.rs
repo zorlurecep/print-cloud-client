@@ -12,7 +12,7 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::api::transfer::ActiveTransfer;
 use crate::connection::Connection;
-use crate::hardware::printer::{PrinterBackend, PrinterMonitor};
+use crate::printer::{PrinterBackend, PrinterMonitor};
 use crate::scale::types::ScaleState;
 
 /// Connection status state machine.
@@ -89,7 +89,7 @@ pub struct AppState {
 impl AppState {
     /// Create a new AppState with custom configuration.
     pub fn with_config(connection: Arc<dyn Connection>, config: AppConfig) -> Self {
-        let backend = crate::hardware::printer::create_backend();
+        let backend = crate::printer::create_backend();
 
         Self {
             connection,

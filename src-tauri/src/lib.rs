@@ -11,7 +11,8 @@
 pub mod api;
 pub mod connection;
 pub mod errors;
-pub mod hardware;
+pub mod printer;
+pub mod protocol;
 pub mod scale;
 pub mod state;
 

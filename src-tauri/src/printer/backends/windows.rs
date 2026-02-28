@@ -1,4 +1,4 @@
-use crate::hardware::printer::{
+use crate::printer::{
     JobId, PrinterDiscovery, PrinterError, PrinterInfo, PrinterOperations, PrinterState, Result,
 };
 use pdfium_render::prelude::*;
