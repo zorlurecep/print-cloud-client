@@ -15,15 +15,6 @@ use crate::connection::Connection;
 use crate::hardware::printer::{PrinterBackend, PrinterMonitor};
 use crate::scale::types::ScaleState;
 
-/// Backend mode for printer operations
-#[derive(Debug, Clone, PartialEq)]
-pub enum PrinterBackendMode {
-    /// Use the platform-specific backend (macOS, Windows, etc.)
-    Platform,
-    /// Use the mock backend for testing
-    Mock,
-}
-
 /// Connection status state machine.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConnectionStatus {
@@ -85,11 +76,8 @@ pub struct AppState {
     /// Printer monitor for detecting printer changes
     pub printer_monitor: PrinterMonitor,
 
-    /// Current printer backend mode (platform or mock)
-    pub printer_backend_mode: RwLock<PrinterBackendMode>,
-
-    /// Printer backend instance (single instance, reused)
-    pub printer_backend: RwLock<Box<dyn PrinterBackend>>,
+    /// Printer backend — single shared instance used for all printer operations
+    pub printer_backend: Arc<dyn PrinterBackend>,
 
     /// Scale connection and streaming state
     pub scale: Arc<RwLock<ScaleState>>,
@@ -99,36 +87,17 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Create a new AppState with the given connection and default config.
-    #[allow(dead_code)]
-    pub fn new(connection: Arc<dyn Connection>) -> Self {
-        let printer_backend = crate::hardware::printer::create_backend();
-
-        Self {
-            connection,
-            connection_status: RwLock::new(ConnectionStatus::default()),
-            auth_token: RwLock::new(None),
-            config: RwLock::new(AppConfig::default()),
-            printer_monitor: PrinterMonitor::new(crate::hardware::printer::create_backend()),
-            printer_backend_mode: RwLock::new(PrinterBackendMode::Platform),
-            printer_backend: RwLock::new(printer_backend),
-            scale: Arc::new(RwLock::new(ScaleState::default())),
-            active_transfer: Arc::new(Mutex::new(None)),
-        }
-    }
-
     /// Create a new AppState with custom configuration.
     pub fn with_config(connection: Arc<dyn Connection>, config: AppConfig) -> Self {
-        let printer_backend = crate::hardware::printer::create_backend();
+        let backend = crate::hardware::printer::create_backend();
 
         Self {
             connection,
             connection_status: RwLock::new(ConnectionStatus::default()),
             auth_token: RwLock::new(None),
             config: RwLock::new(config),
-            printer_monitor: PrinterMonitor::new(crate::hardware::printer::create_backend()),
-            printer_backend_mode: RwLock::new(PrinterBackendMode::Platform),
-            printer_backend: RwLock::new(printer_backend),
+            printer_monitor: PrinterMonitor::new(Arc::clone(&backend)),
+            printer_backend: backend,
             scale: Arc::new(RwLock::new(ScaleState::default())),
             active_transfer: Arc::new(Mutex::new(None)),
         }
@@ -164,31 +133,5 @@ impl AppState {
     /// Get the auth URL from config.
     pub async fn get_auth_url(&self) -> String {
         self.config.read().await.auth_url()
-    }
-
-    /// Toggle the printer backend mode between Platform and Mock.
-    pub async fn toggle_printer_backend(&self) -> PrinterBackendMode {
-        let mut mode = self.printer_backend_mode.write().await;
-        let new_mode = match *mode {
-            PrinterBackendMode::Platform => PrinterBackendMode::Mock,
-            PrinterBackendMode::Mock => PrinterBackendMode::Platform,
-        };
-        *mode = new_mode.clone();
-
-        // Swap the actual backend instance
-        let mut backend = self.printer_backend.write().await;
-        *backend = match new_mode {
-            PrinterBackendMode::Platform => crate::hardware::printer::create_backend(),
-            PrinterBackendMode::Mock => {
-                Box::new(crate::hardware::printer::backends::mock::MockBackend::new())
-            }
-        };
-
-        new_mode
-    }
-
-    /// Get the current printer backend mode.
-    pub async fn get_printer_backend_mode(&self) -> PrinterBackendMode {
-        self.printer_backend_mode.read().await.clone()
     }
 }

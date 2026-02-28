@@ -1,9 +1,9 @@
 //! Message Handler API
 //!
-//! Handles incoming messages from various sources (WebSocket, HTTP, etc.)
-//! Routes messages to appropriate handlers based on message type.
+//! Routes incoming WebSocket messages to appropriate handlers.
 
 use crate::api::transfer::ActiveTransfer;
+use crate::hardware::printer::PrinterInfo;
 use crate::scale::monitor::reading_to_payload;
 use crate::state::AppState;
 use sha2::{Digest, Sha256};
@@ -15,18 +15,65 @@ use tracing::{debug, error, info, warn};
 
 use super::file_ops::{Base64DataUrl, ContentProvider, StreamedFile};
 
-/// Handle incoming message from any connection type
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+
+/// Serialize a single printer into the JSON shape sent to the cloud.
+fn printer_to_cloud_json(p: &PrinterInfo) -> serde_json::Value {
+    serde_json::json!({
+        "osId":      p.name,
+        "name":      p.name,
+        "driver":    serde_json::Value::Null,
+        "status":    format!("{:?}", p.state),
+        "isDefault": p.is_default
+    })
+}
+
+/// Build the `printer_list` WebSocket message body from a slice of printers.
+pub fn build_printer_list_message(printers: &[PrinterInfo]) -> String {
+    let list: Vec<serde_json::Value> = printers.iter().map(printer_to_cloud_json).collect();
+    serde_json::json!({
+        "type": "printer_list",
+        "payload": { "printers": list }
+    })
+    .to_string()
+}
+
+/// Fetch the current printer list and send it to the cloud over the WebSocket.
+async fn send_printer_list(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let printers = state
+        .printer_backend
+        .list_printers()
+        .map_err(|e| format!("Failed to list printers: {}", e))?;
+
+    let names: Vec<&str> = printers.iter().map(|p| p.name.as_str()).collect();
+    let message = build_printer_list_message(&printers);
+
+    state.connection.send_message(message).await?;
+    info!(
+        "[WS →] Sent printer_list | {} printers: {:?}",
+        names.len(),
+        names
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Message router
+// ---------------------------------------------------------------------------
+
+/// Route an incoming WebSocket text message to the appropriate handler.
 pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     let msg_type = message
         .get("type")
         .and_then(|v| v.as_str())
         .unwrap_or("<none>");
 
-    // Application-level messages are noteworthy; protocol bookkeeping stays at debug
     match msg_type {
-        "print_job" | "request_printers" | "auth_result"
-        | "scale_read_request" | "scale_stream_start" | "scale_stream_stop"
-        | "get_logs" => {
+        "print_job" | "request_printers" | "auth_result" | "scale_read_request"
+        | "scale_stream_start" | "scale_stream_stop" | "get_logs" => {
             info!("[WS ←] Received | type=\"{}\"", msg_type);
         }
         _ => {
@@ -53,7 +100,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
         }
         unknown => {
             warn!(
-                "[WS ←] Unhandled message type: \"{}\" — no handler registered on PCC for this message; full payload: {}",
+                "[WS ←] Unhandled message type: \"{}\" — full payload: {}",
                 unknown, message
             );
             Ok(())
@@ -61,8 +108,10 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
     }
 }
 
-/// Handle the server's initial welcome message.
-/// If a pending auth token is stored in state (from connect_with_token), send auth now.
+// ---------------------------------------------------------------------------
+// Auth handlers
+// ---------------------------------------------------------------------------
+
 async fn handle_welcome(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     let server_msg = message
         .get("message")
@@ -77,18 +126,19 @@ async fn handle_welcome(app: &AppHandle, message: serde_json::Value) -> Result<(
         let auth_message = serde_json::json!({
             "type": "auth",
             "payload": {
-                "token": token,
+                "token":      token,
                 "deviceName": device_name,
-                "machineId": machine_id
+                "machineId":  machine_id
             }
         });
-        let auth_str = serde_json::to_string(&auth_message)
-            .map_err(|e| format!("Failed to serialize auth message: {}", e))?;
         info!(
-            "[WS →] Sending auth | type=\"auth\" | deviceName=\"{}\" | machineId=\"{}\"",
+            "[WS →] Sending auth | deviceName=\"{}\" | machineId=\"{}\"",
             device_name, machine_id
         );
-        state.connection.send_message(auth_str).await?;
+        state
+            .connection
+            .send_message(serde_json::to_string(&auth_message).map_err(|e| e.to_string())?)
+            .await?;
         state
             .set_connection_status(crate::state::ConnectionStatus::Authenticating)
             .await;
@@ -97,7 +147,6 @@ async fn handle_welcome(app: &AppHandle, message: serde_json::Value) -> Result<(
     Ok(())
 }
 
-/// Handle auth_result — log success/failure clearly and emit a Tauri event to the frontend
 async fn handle_auth_result(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     let payload = message.get("payload");
     let success = payload
@@ -115,7 +164,7 @@ async fn handle_auth_result(app: &AppHandle, message: serde_json::Value) -> Resu
 
     if success {
         info!(
-            "[WS ←] Authentication successful | deviceId=\"{}\" | server message: \"{}\"",
+            "[WS ←] Authentication successful | deviceId=\"{}\" | message: \"{}\"",
             device_id, msg
         );
         let _ = app.emit(
@@ -123,10 +172,9 @@ async fn handle_auth_result(app: &AppHandle, message: serde_json::Value) -> Resu
             serde_json::json!({ "success": true, "deviceId": device_id }),
         );
 
-        // Auth confirmed by server — now safe to send scale status + printer list
+        // Send scale status and printer list now that auth is confirmed.
         let state = app.state::<AppState>();
 
-        // Inform PCS of current scale connection state.
         let scale_connected = state.scale.read().await.connected;
         let scale_msg = serde_json::json!({
             "type": "scale_status",
@@ -135,42 +183,17 @@ async fn handle_auth_result(app: &AppHandle, message: serde_json::Value) -> Resu
         if let Err(e) = state.connection.send_message(scale_msg.to_string()).await {
             warn!("[WS →] Failed to send scale_status after auth: {}", e);
         } else {
-            info!("[WS →] Sent scale_status after auth | connected={}", scale_connected);
+            info!(
+                "[WS →] Sent scale_status after auth | connected={}",
+                scale_connected
+            );
         }
-        let backend = state.printer_backend.read().await;
-        if let Ok(printers) = backend.list_printers() {
-            let printer_list: Vec<serde_json::Value> = printers
-                .iter()
-                .map(|p| {
-                    serde_json::json!({
-                        "osId": p.name,
-                        "name": p.name,
-                        "driver": serde_json::Value::Null,
-                        "status": format!("{:?}", p.state),
-                        "isDefault": p.is_default
-                    })
-                })
-                .collect();
-            let printer_names: Vec<&str> = printer_list
-                .iter()
-                .filter_map(|p| p["name"].as_str())
-                .collect();
-            let message = serde_json::json!({
-                "type": "printer_list",
-                "payload": { "printers": printer_list }
-            });
-            if let Err(e) = state.connection.send_message(message.to_string()).await {
-                tracing::warn!("[WS →] Failed to send printer_list: {}", e);
-            } else {
-                info!(
-                    "[WS →] Sent printer_list after auth | {} printers: {:?}",
-                    printer_names.len(),
-                    printer_names
-                );
-            }
+
+        if let Err(e) = send_printer_list(app).await {
+            warn!("[WS →] Failed to send printer_list after auth: {}", e);
         }
     } else {
-        error!("[WS ←] Authentication FAILED | server message: \"{}\"", msg);
+        error!("[WS ←] Authentication FAILED | message: \"{}\"", msg);
         let _ = app.emit(
             "auth-result",
             serde_json::json!({ "success": false, "message": msg }),
@@ -179,11 +202,25 @@ async fn handle_auth_result(app: &AppHandle, message: serde_json::Value) -> Resu
     Ok(())
 }
 
-/// Handle print_job message
-async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
-    info!("[WS ←] Processing print_job message");
+// ---------------------------------------------------------------------------
+// Printer handlers
+// ---------------------------------------------------------------------------
 
-    // Extract printer location and content URL from payload
+async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
+    info!("[WS ←] request_printers received");
+    send_printer_list(app).await
+}
+
+async fn handle_force_get_printers(app: &AppHandle) -> Result<(), String> {
+    info!("[WS ←] force_get_printers received — performing forced printer refresh");
+    send_printer_list(app).await
+}
+
+// ---------------------------------------------------------------------------
+// Print job handler
+// ---------------------------------------------------------------------------
+
+async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     let printer_location = message
         .get("payload")
         .and_then(|p| p.get("target"))
@@ -204,141 +241,26 @@ async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result
         content_url.len()
     );
 
-    // Create content provider (for now only base64 data URLs)
     let content_provider = Base64DataUrl::from_pdf(content_url.to_string()).map_err(|e| {
         error!("Failed to create content provider: {}", e);
         e
     })?;
 
-    // Process the print job
     process_print_job(app, printer_location, Box::new(content_provider)).await
-}
-
-/// Handle printer list request from cloud service
-async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
-    info!("[WS ←] request_printers received");
-
-    // Get the printer backend from state (singleton instance)
-    let state = app.state::<AppState>();
-    let backend = state.printer_backend.read().await;
-
-    // List printers from the backend
-    match backend.list_printers() {
-        Ok(printers) => {
-            // Convert to the format expected by cloud service
-            let printer_list: Vec<serde_json::Value> = printers
-                .iter()
-                .map(|p| {
-                    serde_json::json!({
-                        "osId": p.name,
-                        "name": p.name,
-                        "driver": serde_json::Value::Null,
-                        "status": format!("{:?}", p.state),
-                        "isDefault": p.is_default
-                    })
-                })
-                .collect();
-
-            let printer_names: Vec<&str> = printer_list
-                .iter()
-                .filter_map(|p| p["name"].as_str())
-                .collect();
-            info!(
-                "[WS ←] request_printers | found {} printers: {:?}",
-                printer_names.len(),
-                printer_names
-            );
-
-            // Send printer list back through WebSocket
-            let message = serde_json::json!({
-                "type": "printer_list",
-                "payload": {
-                    "printers": printer_list
-                }
-            });
-
-            state.connection.send_message(message.to_string()).await?;
-            info!(
-                "[WS →] Sent printer_list in response to request_printers | {} printers",
-                printer_names.len()
-            );
-            Ok(())
-        }
-        Err(e) => {
-            error!("Failed to get printers: {}", e);
-            Err(format!("Failed to list printers: {}", e))
-        }
-    }
-}
-
-/// Handle force_get_printers - same as request_printers but triggered by server force refresh
-async fn handle_force_get_printers(app: &AppHandle) -> Result<(), String> {
-    info!("[WS ←] force_get_printers received - performing forced printer refresh");
-
-    // Get the printer backend from state (singleton instance)
-    let state = app.state::<AppState>();
-    let backend = state.printer_backend.read().await;
-
-    // List printers from the backend
-    match backend.list_printers() {
-        Ok(printers) => {
-            // Convert to the format expected by cloud service
-            let printer_list: Vec<serde_json::Value> = printers
-                .iter()
-                .map(|p| {
-                    serde_json::json!({
-                        "osId": p.name,
-                        "name": p.name,
-                        "driver": serde_json::Value::Null,
-                        "status": format!("{:?}", p.state),
-                        "isDefault": p.is_default
-                    })
-                })
-                .collect();
-
-            let printer_names: Vec<&str> = printer_list
-                .iter()
-                .filter_map(|p| p["name"].as_str())
-                .collect();
-            info!(
-                "[WS ←] force_get_printers | found {} printers: {:?}",
-                printer_names.len(),
-                printer_names
-            );
-
-            // Send printer list back through WebSocket
-            let message = serde_json::json!({
-                "type": "printer_list",
-                "payload": {
-                    "printers": printer_list
-                }
-            });
-
-            state.connection.send_message(message.to_string()).await?;
-            info!(
-                "[WS →] Sent printer_list in response to force_get_printers | {} printers",
-                printer_names.len()
-            );
-            Ok(())
-        }
-        Err(e) => {
-            error!("Failed to get printers for force refresh: {}", e);
-            Err(format!("Failed to list printers: {}", e))
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
 // Scale WS handlers
 // ---------------------------------------------------------------------------
 
-/// Handle `scale_read_request` from PCS.
-///
-/// Performs a one-shot read from the scale hardware and sends the result (or
-/// an error) back over the WebSocket, echoing the `request_id` so PCS can
-/// correlate the response to the waiting HTTP caller.
-async fn handle_scale_read_request(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
-    let request_id = message.get("request_id").and_then(|v| v.as_str()).map(str::to_owned);
+async fn handle_scale_read_request(
+    app: &AppHandle,
+    message: serde_json::Value,
+) -> Result<(), String> {
+    let request_id = message
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
     let timeout_ms = message
         .get("payload")
         .and_then(|p| p.get("timeout_ms"))
@@ -352,7 +274,6 @@ async fn handle_scale_read_request(app: &AppHandle, message: serde_json::Value) 
 
     let state = app.state::<AppState>();
 
-    // Validate preconditions — respond with scale_error on failure.
     {
         let s = state.scale.read().await;
         if !s.connected {
@@ -362,7 +283,11 @@ async fn handle_scale_read_request(app: &AppHandle, message: serde_json::Value) 
                 "payload": { "code": "DEVICE_NOT_CONNECTED", "message": "Scale device is not connected", "stream_id": null },
                 "request_id": request_id
             });
-            return state.connection.send_message(msg.to_string()).await.map(|_| ());
+            return state
+                .connection
+                .send_message(msg.to_string())
+                .await
+                .map(|_| ());
         }
         if s.pending_read.is_some() {
             warn!("[WS] scale_read_request: READ_ALREADY_PENDING");
@@ -371,11 +296,14 @@ async fn handle_scale_read_request(app: &AppHandle, message: serde_json::Value) 
                 "payload": { "code": "READ_ALREADY_PENDING", "message": "A scale read is already in progress", "stream_id": null },
                 "request_id": request_id
             });
-            return state.connection.send_message(msg.to_string()).await.map(|_| ());
+            return state
+                .connection
+                .send_message(msg.to_string())
+                .await
+                .map(|_| ());
         }
     }
 
-    // Register oneshot channel — monitor delivers the next stable reading here.
     let (tx, rx) = tokio::sync::oneshot::channel();
     state.scale.write().await.pending_read = Some(tx);
 
@@ -389,43 +317,51 @@ async fn handle_scale_read_request(app: &AppHandle, message: serde_json::Value) 
             let msg = serde_json::json!({
                 "type": "scale_reading",
                 "payload": {
-                    "weight": payload.weight,
-                    "unit": payload.unit,
-                    "status": payload.status,
-                    "timestamp": payload.timestamp,
+                    "weight": payload.weight, "unit": payload.unit,
+                    "status": payload.status, "timestamp": payload.timestamp,
                     "stream_id": null
                 },
                 "request_id": request_id
             });
-            state.connection.send_message(msg.to_string()).await.map(|_| ())
+            state
+                .connection
+                .send_message(msg.to_string())
+                .await
+                .map(|_| ())
         }
         _ => {
-            // Timeout or sender dropped — clear the slot so the monitor isn't blocked.
             state.scale.write().await.pending_read = None;
-            warn!("[WS →] scale_error SCALE_TIMEOUT | request_id={:?}", request_id);
+            warn!(
+                "[WS →] scale_error SCALE_TIMEOUT | request_id={:?}",
+                request_id
+            );
             let msg = serde_json::json!({
                 "type": "scale_error",
                 "payload": { "code": "SCALE_TIMEOUT", "message": "Scale read timed out", "stream_id": null },
                 "request_id": request_id
             });
-            state.connection.send_message(msg.to_string()).await.map(|_| ())
+            state
+                .connection
+                .send_message(msg.to_string())
+                .await
+                .map(|_| ())
         }
     }
 }
 
-/// Handle `scale_stream_start` from PCS.
-///
-/// Enables the scale monitor's streaming flag using the `stream_id` assigned
-/// by PCS, then spawns a task that forwards each reading to PCS over the
-/// WebSocket until the stream is stopped or the device disconnects.
-async fn handle_scale_stream_start(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+async fn handle_scale_stream_start(
+    app: &AppHandle,
+    message: serde_json::Value,
+) -> Result<(), String> {
     let payload = message.get("payload");
     let stream_id = payload
         .and_then(|p| p.get("stream_id"))
         .and_then(|v| v.as_str())
         .ok_or_else(|| "scale_stream_start: missing payload.stream_id".to_string())?
         .to_string();
-    let interval_ms = payload.and_then(|p| p.get("interval_ms")).and_then(|v| v.as_u64());
+    let interval_ms = payload
+        .and_then(|p| p.get("interval_ms"))
+        .and_then(|v| v.as_u64());
 
     info!(
         "[WS ←] scale_stream_start | stream_id={} interval_ms={:?}",
@@ -439,7 +375,8 @@ async fn handle_scale_stream_start(app: &AppHandle, message: serde_json::Value) 
         return Ok(());
     }
 
-    let (ws_tx, mut ws_rx) = tokio::sync::mpsc::unbounded_channel::<crate::scale::types::ScaleReadingPayload>();
+    let (ws_tx, mut ws_rx) =
+        tokio::sync::mpsc::unbounded_channel::<crate::scale::types::ScaleReadingPayload>();
 
     {
         let mut s = state.scale.write().await;
@@ -448,9 +385,11 @@ async fn handle_scale_stream_start(app: &AppHandle, message: serde_json::Value) 
         s.ws_tx = Some(ws_tx);
     }
 
-    info!("[WS] scale_stream_start: streaming enabled, stream_id={}", stream_id);
+    info!(
+        "[WS] scale_stream_start: streaming enabled, stream_id={}",
+        stream_id
+    );
 
-    // Spawn a task that drains the channel and forwards readings to PCS.
     let connection = state.connection.clone();
     let sid = stream_id.clone();
     tauri::async_runtime::spawn(async move {
@@ -458,15 +397,16 @@ async fn handle_scale_stream_start(app: &AppHandle, message: serde_json::Value) 
             let msg = serde_json::json!({
                 "type": "scale_reading",
                 "payload": {
-                    "weight": reading.weight,
-                    "unit": reading.unit,
-                    "status": reading.status,
-                    "timestamp": reading.timestamp,
+                    "weight": reading.weight, "unit": reading.unit,
+                    "status": reading.status, "timestamp": reading.timestamp,
                     "stream_id": sid
                 }
             });
             if let Err(e) = connection.send_message(msg.to_string()).await {
-                warn!("[WS →] scale_reading forward failed (stream_id={}): {}", sid, e);
+                warn!(
+                    "[WS →] scale_reading forward failed (stream_id={}): {}",
+                    sid, e
+                );
                 break;
             }
         }
@@ -476,11 +416,10 @@ async fn handle_scale_stream_start(app: &AppHandle, message: serde_json::Value) 
     Ok(())
 }
 
-/// Handle `scale_stream_stop` from PCS.
-///
-/// Clears the streaming flag and drops the WS sender, which causes the
-/// forward task spawned by `handle_scale_stream_start` to exit cleanly.
-async fn handle_scale_stream_stop(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+async fn handle_scale_stream_stop(
+    app: &AppHandle,
+    message: serde_json::Value,
+) -> Result<(), String> {
     let stream_id = message
         .get("payload")
         .and_then(|p| p.get("stream_id"))
@@ -495,7 +434,7 @@ async fn handle_scale_stream_stop(app: &AppHandle, message: serde_json::Value) -
     if s.stream_id.as_deref() == Some(stream_id) {
         s.streaming = false;
         s.stream_id = None;
-        s.ws_tx = None; // Dropping the sender ends the forward task's recv loop.
+        s.ws_tx = None;
         info!("[WS] scale_stream_stop: streaming disabled");
     } else {
         warn!(
@@ -511,7 +450,6 @@ async fn handle_scale_stream_stop(app: &AppHandle, message: serde_json::Value) -
 // Binary file transfer handlers
 // ---------------------------------------------------------------------------
 
-/// Handle incoming binary frame (a chunk of file data from PCS).
 pub async fn handle_binary_frame(app: &AppHandle, bytes: Vec<u8>) -> Result<(), String> {
     let state = app.state::<AppState>();
     let mut guard = state.active_transfer.lock().await;
@@ -534,7 +472,6 @@ pub async fn handle_binary_frame(app: &AppHandle, bytes: Vec<u8>) -> Result<(), 
         const LOG_INTERVAL: u64 = 4 * 1024 * 1024;
         let written = transfer.bytes_written;
         let expected = transfer.expected_size;
-        // Determine if we just crossed a 4 MB boundary
         if written / LOG_INTERVAL != (written - chunk_len) / LOG_INTERVAL {
             let pct = if expected > 0 {
                 format!("{:.0}%", (written as f64 / expected as f64) * 100.0)
@@ -547,47 +484,66 @@ pub async fn handle_binary_frame(app: &AppHandle, bytes: Vec<u8>) -> Result<(), 
             );
         }
 
-        // Notify handle_file_transfer_end once all expected bytes have arrived
         if expected > 0 && written >= expected {
             transfer.all_bytes_written.notify_one();
         }
     } else {
-        warn!("[TRANSFER] Received binary frame with no active transfer — dropping {} bytes", bytes.len());
+        warn!(
+            "[TRANSFER] Received binary frame with no active transfer — dropping {} bytes",
+            bytes.len()
+        );
     }
 
     Ok(())
 }
 
-/// Handle `file_transfer_start` from PCS.
-async fn handle_file_transfer_start(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+async fn handle_file_transfer_start(
+    app: &AppHandle,
+    message: serde_json::Value,
+) -> Result<(), String> {
     let payload = message.get("payload");
 
     let transfer_id = payload
-        .and_then(|p| p.get("transferId")).and_then(|v| v.as_str())
-        .ok_or("file_transfer_start: missing transferId")?.to_string();
+        .and_then(|p| p.get("transferId"))
+        .and_then(|v| v.as_str())
+        .ok_or("file_transfer_start: missing transferId")?
+        .to_string();
     let job_id = payload
-        .and_then(|p| p.get("jobId")).and_then(|v| v.as_str())
-        .unwrap_or("").to_string();
+        .and_then(|p| p.get("jobId"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let printer_name = payload
-        .and_then(|p| p.get("printerName")).and_then(|v| v.as_str())
-        .ok_or("file_transfer_start: missing printerName")?.to_string();
+        .and_then(|p| p.get("printerName"))
+        .and_then(|v| v.as_str())
+        .ok_or("file_transfer_start: missing printerName")?
+        .to_string();
     let copies = payload
-        .and_then(|p| p.get("copies")).and_then(|v| v.as_u64())
+        .and_then(|p| p.get("copies"))
+        .and_then(|v| v.as_u64())
         .unwrap_or(1) as u32;
     let mime_type = payload
-        .and_then(|p| p.get("mimeType")).and_then(|v| v.as_str())
-        .unwrap_or("application/pdf").to_string();
+        .and_then(|p| p.get("mimeType"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("application/pdf")
+        .to_string();
     let expected_sha256 = payload
-        .and_then(|p| p.get("sha256")).and_then(|v| v.as_str())
-        .unwrap_or("").to_string();
+        .and_then(|p| p.get("sha256"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let expected_size = payload
-        .and_then(|p| p.get("fileSize")).and_then(|v| v.as_u64())
+        .and_then(|p| p.get("fileSize"))
+        .and_then(|v| v.as_u64())
         .unwrap_or(0);
 
     let temp_path = std::env::temp_dir().join(format!("pcc_transfer_{}.pdf", transfer_id));
 
     let file = tokio::fs::File::create(&temp_path).await.map_err(|e| {
-        error!("[TRANSFER] Failed to create temp file {:?}: {}", temp_path, e);
+        error!(
+            "[TRANSFER] Failed to create temp file {:?}: {}",
+            temp_path, e
+        );
         format!("Failed to create temp file: {}", e)
     })?;
 
@@ -616,16 +572,21 @@ async fn handle_file_transfer_start(app: &AppHandle, message: serde_json::Value)
     Ok(())
 }
 
-/// Handle `file_transfer_end` from PCS — verify hash and send ACK.
-async fn handle_file_transfer_end(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
+async fn handle_file_transfer_end(
+    app: &AppHandle,
+    message: serde_json::Value,
+) -> Result<(), String> {
     let transfer_id_msg = message
-        .get("payload").and_then(|p| p.get("transferId")).and_then(|v| v.as_str())
-        .ok_or("file_transfer_end: missing transferId")?.to_string();
+        .get("payload")
+        .and_then(|p| p.get("transferId"))
+        .and_then(|v| v.as_str())
+        .ok_or("file_transfer_end: missing transferId")?
+        .to_string();
 
     let state = app.state::<AppState>();
 
     // Messages are processed inline in the WS read loop, so by the time
-    // file_transfer_end is handled, all binary frames have already been awaited.
+    // file_transfer_end is handled all binary frames have already been awaited.
     // The Notify path below is a safety net for any unexpected out-of-order delivery.
     let notify = {
         let guard = state.active_transfer.lock().await;
@@ -641,25 +602,24 @@ async fn handle_file_transfer_end(app: &AppHandle, message: serde_json::Value) -
                 );
                 Some(Arc::clone(&t.all_bytes_written))
             }
-            Some(_) => None, // all bytes already written, proceed immediately
+            Some(_) => None,
         }
     };
+
     if let Some(notify) = notify {
-        let wait_result = tokio::time::timeout(
-            tokio::time::Duration::from_secs(60),
-            notify.notified(),
-        ).await;
-        if wait_result.is_err() {
+        if tokio::time::timeout(tokio::time::Duration::from_secs(60), notify.notified())
+            .await
+            .is_err()
+        {
             state.active_transfer.lock().await.take();
-            return Err(format!("[TRANSFER] Timed out waiting for binary frames | transferId={}", transfer_id_msg));
+            return Err(format!(
+                "[TRANSFER] Timed out waiting for binary frames | transferId={}",
+                transfer_id_msg
+            ));
         }
     }
 
-    let transfer = {
-        let mut guard = state.active_transfer.lock().await;
-        guard.take()
-    };
-
+    let transfer = state.active_transfer.lock().await.take();
     let transfer = match transfer {
         Some(t) => t,
         None => {
@@ -675,11 +635,9 @@ async fn handle_file_transfer_end(app: &AppHandle, message: serde_json::Value) -
         );
     }
 
-    // Flush and finalize
     let ActiveTransfer {
         transfer_id,
         printer_name,
-        copies: _,
         expected_sha256,
         temp_path,
         mut file,
@@ -688,7 +646,9 @@ async fn handle_file_transfer_end(app: &AppHandle, message: serde_json::Value) -
         ..
     } = transfer;
 
-    file.flush().await.map_err(|e| format!("Flush failed: {}", e))?;
+    file.flush()
+        .await
+        .map_err(|e| format!("Flush failed: {}", e))?;
     drop(file);
 
     let actual_hash = format!("{:x}", hasher.finalize());
@@ -698,7 +658,6 @@ async fn handle_file_transfer_end(app: &AppHandle, message: serde_json::Value) -
         transfer_id, bytes_written, expected_sha256, actual_hash
     );
 
-    // Verify SHA-256 (skip check if no hash was provided by uploader)
     let status = if expected_sha256.is_empty() || actual_hash == expected_sha256 {
         "ok"
     } else {
@@ -706,28 +665,33 @@ async fn handle_file_transfer_end(app: &AppHandle, message: serde_json::Value) -
             "[TRANSFER] Hash mismatch | transferId={} expected={} got={}",
             transfer_id, expected_sha256, actual_hash
         );
-        // Clean up temp file on mismatch
         let _ = tokio::fs::remove_file(&temp_path).await;
         "hash_mismatch"
     };
 
-    // Send ACK to PCS
     let ack = serde_json::json!({
         "type": "file_transfer_ack",
         "payload": { "transferId": transfer_id, "status": status }
     });
-    state.connection.send_message(ack.to_string()).await.map_err(|e| {
-        error!("[TRANSFER] Failed to send ACK: {}", e);
-        e
-    })?;
+    state
+        .connection
+        .send_message(ack.to_string())
+        .await
+        .map_err(|e| {
+            error!("[TRANSFER] Failed to send ACK: {}", e);
+            e
+        })?;
 
-    info!("[TRANSFER] ACK sent | transferId={} status={}", transfer_id, status);
+    info!(
+        "[TRANSFER] ACK sent | transferId={} status={}",
+        transfer_id, status
+    );
 
-    // On success, submit print job
     if status == "ok" {
-        let content_provider = StreamedFile { path: temp_path.clone() };
+        let content_provider = StreamedFile {
+            path: temp_path.clone(),
+        };
         let print_result = process_print_job(app, &printer_name, Box::new(content_provider)).await;
-        // Clean up temp file after printing (whether success or failure)
         let _ = tokio::fs::remove_file(&temp_path).await;
         if let Err(e) = print_result {
             error!("[TRANSFER] Print failed after successful transfer: {}", e);
@@ -737,7 +701,10 @@ async fn handle_file_transfer_end(app: &AppHandle, message: serde_json::Value) -
     Ok(())
 }
 
-/// Handle `get_logs` from PCS — read the most recent log file and send it back.
+// ---------------------------------------------------------------------------
+// Log handler
+// ---------------------------------------------------------------------------
+
 async fn handle_get_logs(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     let max_lines = message
         .get("payload")
@@ -752,34 +719,39 @@ async fn handle_get_logs(app: &AppHandle, message: serde_json::Value) -> Result<
     match super::logs::read_recent_logs(app, max_lines) {
         Ok((lines, filename)) => {
             let total_lines = lines.len();
-            info!("[WS →] logs_response | file={} lines={}", filename, total_lines);
+            info!(
+                "[WS →] logs_response | file={} lines={}",
+                filename, total_lines
+            );
             let response = serde_json::json!({
                 "type": "logs_response",
-                "payload": {
-                    "lines": lines,
-                    "file": filename,
-                    "total_lines": total_lines
-                }
+                "payload": { "lines": lines, "file": filename, "total_lines": total_lines }
             });
-            state.connection.send_message(response.to_string()).await.map(|_| ())
+            state
+                .connection
+                .send_message(response.to_string())
+                .await
+                .map(|_| ())
         }
         Err(e) => {
             warn!("[WS] get_logs failed: {}", e);
             let response = serde_json::json!({
                 "type": "logs_response",
-                "payload": {
-                    "lines": [],
-                    "file": null,
-                    "total_lines": 0,
-                    "error": e
-                }
+                "payload": { "lines": [], "file": null, "total_lines": 0, "error": e }
             });
-            state.connection.send_message(response.to_string()).await.map(|_| ())
+            state
+                .connection
+                .send_message(response.to_string())
+                .await
+                .map(|_| ())
         }
     }
 }
 
-/// Process a print job: fetch content, save to file, and print
+// ---------------------------------------------------------------------------
+// Core print job processor
+// ---------------------------------------------------------------------------
+
 async fn process_print_job(
     app: &AppHandle,
     printer_id: &str,
@@ -789,7 +761,6 @@ async fn process_print_job(
 
     info!("[PRINT] Processing print job | printer=\"{}\"", printer_id);
 
-    // Fetch content from provider
     let pdf_bytes = content_provider.fetch_content().await.map_err(|e| {
         error!(
             "[PRINT] Failed to fetch content for printer \"{}\": {}",
@@ -805,36 +776,23 @@ async fn process_print_job(
         pdf_bytes.len() as f64 / 1024.0
     );
 
-    // Create a temporary file for the PDF
-    let temp_dir = std::env::temp_dir();
-    let file_name = format!("print_job_{}.pdf", uuid::Uuid::new_v4());
-    let file_path = temp_dir.join(&file_name);
+    let file_path = std::env::temp_dir().join(format!("print_job_{}.pdf", uuid::Uuid::new_v4()));
 
     debug!("[PRINT] Writing PDF to temp file: {}", file_path.display());
 
-    // Write the PDF content to the file
     std::fs::write(&file_path, &pdf_bytes).map_err(|e| {
         error!("[PRINT] Failed to write temp file: {}", e);
         format!("Failed to write PDF file: {}", e)
     })?;
 
-    debug!("[PRINT] Temp file written: {}", file_path.display());
-
-    // Get the printer backend
     let state = app.state::<AppState>();
-    let mode = state.get_printer_backend_mode().await;
-    let backend = match mode {
-        crate::state::PrinterBackendMode::Mock => {
-            Box::new(crate::hardware::printer::backends::mock::MockBackend::new())
-                as Box<dyn crate::hardware::printer::PrinterOperations>
-        }
-        crate::state::PrinterBackendMode::Platform => crate::hardware::printer::create_backend(),
-    };
 
     debug!("[PRINT] Submitting to spooler | printer=\"{}\"", printer_id);
 
-    // Print the file
-    match backend.print_file(printer_id, Path::new(&file_path)) {
+    match state
+        .printer_backend
+        .print_file(printer_id, Path::new(&file_path))
+    {
         Ok(job_id) => {
             info!(
                 "[PRINT] Job submitted | printer=\"{}\" | jobId=\"{}\"",
@@ -844,16 +802,10 @@ async fn process_print_job(
                 "print-success",
                 &serde_json::json!({
                     "printer": printer_id,
-                    "jobId": job_id.to_string(),
-                    "message": format!("Print job submitted to {}", printer_id)
+                    "jobId":   job_id.to_string(),
                 }),
             );
-
-            // Clean up the temporary file
-            if let Err(e) = std::fs::remove_file(&file_path) {
-                debug!("Failed to remove temporary file: {}", e);
-            }
-
+            let _ = std::fs::remove_file(&file_path);
             Ok(())
         }
         Err(e) => {
@@ -861,24 +813,12 @@ async fn process_print_job(
                 "[PRINT] Job failed | printer=\"{}\" | error: {}",
                 printer_id, e
             );
-
-            // Clean up the temporary file
-            if let Err(cleanup_err) = std::fs::remove_file(&file_path) {
-                debug!(
-                    "Failed to remove temporary file after error: {}",
-                    cleanup_err
-                );
-            }
-
+            let _ = std::fs::remove_file(&file_path);
             let error_msg = format!("Failed to print on {}: {}", printer_id, e);
             let _ = app.emit(
                 "print-error",
-                &serde_json::json!({
-                    "printer": printer_id,
-                    "error": error_msg.clone()
-                }),
+                &serde_json::json!({ "printer": printer_id, "error": error_msg.clone() }),
             );
-
             Err(error_msg)
         }
     }

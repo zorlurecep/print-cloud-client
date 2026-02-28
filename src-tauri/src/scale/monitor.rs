@@ -12,7 +12,7 @@ use tauri::{Emitter, Manager};
 use tokio::sync::RwLock;
 use tracing::{debug, info, trace, warn};
 
-const RECONNECT_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const RECONNECT_POLL_INTERVAL: Duration = Duration::from_millis(5000);
 
 /// Start the scale monitor loop. This is a blocking function intended to be
 /// called from within `tokio::task::spawn_blocking`.
