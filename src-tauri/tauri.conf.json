@@ -13,7 +13,10 @@
     "active": true,
     "resources": [
       "resources/*"
-    ]
+    ],
+    "macOS": {
+      "entitlements": "entitlements.macos.plist"
+    }
   },
   "app": {
     "withGlobalTauri": true,
