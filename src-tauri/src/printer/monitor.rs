@@ -4,6 +4,7 @@ use super::{PrinterBackend, PrinterInfo, Result};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tauri::Emitter;
 
 /// Platform-agnostic printer monitor
 /// Polls the backend for printer changes and maintains a known printers list
@@ -47,8 +48,13 @@ impl PrinterMonitor {
     }
 
     /// Start monitoring in a background thread.
-    /// Logs are emitted only when the printer list actually changes.
-    pub fn start_monitoring(&self) -> std::thread::JoinHandle<()> {
+    ///
+    /// Whenever the printer list changes (state, accepting-jobs, state-message,
+    /// state-reasons, additions, removals, default change):
+    ///   - Emits a `printer_status` Tauri event for each changed/added printer
+    ///   - Emits a `printer_list` Tauri event with the full updated list
+    ///   - Sends `PrinterList` to the cloud if the WebSocket is authenticated
+    pub fn start_monitoring(&self, app_handle: tauri::AppHandle) -> std::thread::JoinHandle<()> {
         let backend = Arc::clone(&self.backend);
         let known_printers = Arc::clone(&self.known_printers);
         let interval = self.poll_interval;
@@ -59,6 +65,11 @@ impl PrinterMonitor {
                     if let Ok(mut known) = known_printers.lock() {
                         if printer_list_changed(&known, &current_printers) {
                             log_printer_diff(&known, &current_printers);
+                            emit_status_changes(&app_handle, &known, &current_printers);
+                            if let Err(e) = app_handle.emit("printer_list", &current_printers) {
+                                tracing::warn!("[Monitor] Failed to emit printer_list: {}", e);
+                            }
+                            send_printer_list_to_cloud(&app_handle, current_printers.clone());
                             *known = current_printers;
                         }
                     }
@@ -73,21 +84,84 @@ impl PrinterMonitor {
     }
 }
 
-/// Returns true if the two printer lists differ in any meaningful way
-/// (additions, removals, or state/default changes).
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// Emit a `printer_status` Tauri event for every printer that was added or
+/// whose state-related fields changed since the last poll.
+fn emit_status_changes(
+    app_handle: &tauri::AppHandle,
+    known: &[PrinterInfo],
+    current: &[PrinterInfo],
+) {
+    let known_map: HashMap<&str, &PrinterInfo> =
+        known.iter().map(|p| (p.name.as_str(), p)).collect();
+
+    for p in current {
+        let should_emit = match known_map.get(p.name.as_str()) {
+            None => true, // newly appeared
+            Some(old) => {
+                old.state != p.state
+                    || old.is_accepting_jobs != p.is_accepting_jobs
+                    || old.state_message != p.state_message
+                    || old.state_reasons != p.state_reasons
+            }
+        };
+        if should_emit {
+            if let Err(e) = app_handle.emit("printer_status", p) {
+                tracing::warn!(
+                    "[Monitor] Failed to emit printer_status for {}: {}",
+                    p.name,
+                    e
+                );
+            }
+        }
+    }
+}
+
+/// Send the full printer list to the cloud when the WebSocket is authenticated.
+fn send_printer_list_to_cloud(app_handle: &tauri::AppHandle, printers: Vec<PrinterInfo>) {
+    let app = app_handle.clone();
+    tauri::async_runtime::spawn(async move {
+        use tauri::Manager;
+        let state = app.state::<crate::state::AppState>();
+        if !matches!(
+            state.get_connection_status().await,
+            crate::state::ConnectionStatus::Connected
+        ) {
+            tracing::debug!("[Monitor] WS not connected — skipping printer list send");
+            return;
+        }
+        let msg = crate::protocol::OutgoingMessage::PrinterList {
+            payload: crate::protocol::PrinterListPayload { printers },
+        };
+        if let Err(e) = state.connection.send_message(msg.to_json()).await {
+            tracing::warn!("[Monitor] Failed to send printer list to cloud: {}", e);
+        } else {
+            tracing::info!("[Monitor] Sent updated printer list to cloud");
+        }
+    });
+}
+
+/// Returns true if the two printer lists differ in any meaningful way:
+/// additions, removals, default/state/accepting-jobs/message/reasons changes.
 pub(crate) fn printer_list_changed(known: &[PrinterInfo], current: &[PrinterInfo]) -> bool {
     if known.len() != current.len() {
         return true;
     }
-    let known_map: HashMap<&str, (&super::types::PrinterState, bool)> = known
-        .iter()
-        .map(|p| (p.name.as_str(), (&p.state, p.is_default)))
-        .collect();
+    let known_map: HashMap<&str, &PrinterInfo> =
+        known.iter().map(|p| (p.name.as_str(), p)).collect();
     for p in current {
         match known_map.get(p.name.as_str()) {
             None => return true,
-            Some((state, default)) => {
-                if **state != p.state || *default != p.is_default {
+            Some(old) => {
+                if old.state != p.state
+                    || old.is_default != p.is_default
+                    || old.is_accepting_jobs != p.is_accepting_jobs
+                    || old.state_message != p.state_message
+                    || old.state_reasons != p.state_reasons
+                {
                     return true;
                 }
             }
@@ -114,18 +188,32 @@ fn log_printer_diff(known: &[PrinterInfo], current: &[PrinterInfo]) {
         if let Some(old) = known_map.get(p.name.as_str()) {
             if old.state != p.state {
                 tracing::info!(
-                    "[Monitor] Printer \"{}\" state changed: {:?} → {:?}",
-                    p.name,
-                    old.state,
-                    p.state
+                    "[Monitor] Printer \"{}\" state: {:?} → {:?}",
+                    p.name, old.state, p.state
                 );
             }
             if old.is_default != p.is_default {
                 tracing::info!(
-                    "[Monitor] Printer \"{}\" default changed: {} → {}",
-                    p.name,
-                    old.is_default,
-                    p.is_default
+                    "[Monitor] Printer \"{}\" default: {} → {}",
+                    p.name, old.is_default, p.is_default
+                );
+            }
+            if old.is_accepting_jobs != p.is_accepting_jobs {
+                tracing::info!(
+                    "[Monitor] Printer \"{}\" accepting_jobs: {} → {}",
+                    p.name, old.is_accepting_jobs, p.is_accepting_jobs
+                );
+            }
+            if old.state_message != p.state_message && !p.state_message.is_empty() {
+                tracing::info!(
+                    "[Monitor] Printer \"{}\" state_message: {:?} → {:?}",
+                    p.name, old.state_message, p.state_message
+                );
+            }
+            if old.state_reasons != p.state_reasons {
+                tracing::info!(
+                    "[Monitor] Printer \"{}\" state_reasons: {:?} → {:?}",
+                    p.name, old.state_reasons, p.state_reasons
                 );
             }
         }
@@ -144,6 +232,7 @@ mod tests {
             is_default,
             state,
             state_message: String::new(),
+            state_reasons: vec![],
             is_accepting_jobs: true,
             make_and_model: String::new(),
             device_uri: String::new(),
@@ -207,6 +296,38 @@ mod tests {
         let known = vec![make_printer("HP", PrinterState::Idle, false)];
         let current = vec![make_printer("HP", PrinterState::Idle, true)];
         assert!(printer_list_changed(&known, &current));
+    }
+
+    #[test]
+    fn accepting_jobs_change_is_detected() {
+        let known = vec![make_printer("HP", PrinterState::Idle, false)];
+        let mut changed = make_printer("HP", PrinterState::Idle, false);
+        changed.is_accepting_jobs = false;
+        assert!(printer_list_changed(&known, &[changed]));
+    }
+
+    #[test]
+    fn state_message_change_is_detected() {
+        let known = vec![make_printer("HP", PrinterState::Idle, false)];
+        let mut changed = make_printer("HP", PrinterState::Idle, false);
+        changed.state_message = "toner-low".to_string();
+        assert!(printer_list_changed(&known, &[changed]));
+    }
+
+    #[test]
+    fn state_reasons_change_is_detected() {
+        let known = vec![make_printer("HP", PrinterState::Idle, false)];
+        let mut changed = make_printer("HP", PrinterState::Idle, false);
+        changed.state_reasons = vec!["toner-low".to_string()];
+        assert!(printer_list_changed(&known, &[changed]));
+    }
+
+    #[test]
+    fn state_reasons_cleared_is_detected() {
+        let mut with_reason = make_printer("HP", PrinterState::Stopped, false);
+        with_reason.state_reasons = vec!["media-jam".to_string()];
+        let cleared = make_printer("HP", PrinterState::Idle, false);
+        assert!(printer_list_changed(&[with_reason], &[cleared]));
     }
 
     #[test]

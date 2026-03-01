@@ -161,13 +161,15 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
             let ws_connection = Arc::new(WebSocketConnection::new(config.heartbeat_interval_secs));
             app.manage(AppState::with_config(ws_connection, config));
 
-            // Start the printer monitor
-            let app_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                // Get state from the app handle inside the async block
-                let state = app_handle.state::<AppState>();
-                state.printer_monitor.start_monitoring();
-            });
+            // Start the printer monitor.
+            // Passes the AppHandle so state changes are propagated to the
+            // frontend (printer_status / printer_list events) and to the
+            // cloud (PrinterList WS message) whenever they occur.
+            {
+                let printer_handle = app.handle().clone();
+                let state = app.state::<AppState>();
+                state.printer_monitor.start_monitoring(printer_handle);
+            }
 
             // Start the scale monitor
             let app_state = app.state::<AppState>();
