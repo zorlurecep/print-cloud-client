@@ -45,7 +45,7 @@ pub struct ScaleReading {
     pub weight: f64,
     /// Display unit string: "g", "kg", "oz", "lb"
     pub unit: String,
-    /// Status string: "stable" | "zero" | "in_motion" | "over_limit" | "fault" | "under_zero" | "unknown"
+    /// Status string: "STABLE" | "UNSTABLE" | "OVERLOAD" | "UNDERLOAD" | "FAULT" | "UNKNOWN"
     pub status: String,
     /// ISO-8601 timestamp
     pub timestamp: String,

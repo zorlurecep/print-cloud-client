@@ -238,13 +238,13 @@ pub fn start_monitor(
 pub fn reading_to_canonical(reading: &WeightReading) -> ScaleReading {
     let (weight, unit) = display_value(reading);
     let status = match &reading.status {
-        ScaleStatus::Fault => "fault",
-        ScaleStatus::Zero => "zero",
-        ScaleStatus::InMotion => "in_motion",
-        ScaleStatus::Stable => "stable",
-        ScaleStatus::UnderZero => "under_zero",
-        ScaleStatus::OverLimit => "over_limit",
-        ScaleStatus::Unknown(_) => "unknown",
+        ScaleStatus::Fault => "FAULT",
+        ScaleStatus::Zero => "STABLE",
+        ScaleStatus::InMotion => "UNSTABLE",
+        ScaleStatus::Stable => "STABLE",
+        ScaleStatus::UnderZero => "UNDERLOAD",
+        ScaleStatus::OverLimit => "OVERLOAD",
+        ScaleStatus::Unknown(_) => "UNKNOWN",
     }
     .to_string();
 
@@ -335,13 +335,13 @@ mod tests {
     #[test]
     fn status_mapping() {
         let statuses = [
-            (ScaleStatus::Fault, "fault"),
-            (ScaleStatus::Zero, "zero"),
-            (ScaleStatus::InMotion, "in_motion"),
-            (ScaleStatus::Stable, "stable"),
-            (ScaleStatus::UnderZero, "under_zero"),
-            (ScaleStatus::OverLimit, "over_limit"),
-            (ScaleStatus::Unknown(0xFF), "unknown"),
+            (ScaleStatus::Fault, "FAULT"),
+            (ScaleStatus::Zero, "STABLE"),
+            (ScaleStatus::InMotion, "UNSTABLE"),
+            (ScaleStatus::Stable, "STABLE"),
+            (ScaleStatus::UnderZero, "UNDERLOAD"),
+            (ScaleStatus::OverLimit, "OVERLOAD"),
+            (ScaleStatus::Unknown(0xFF), "UNKNOWN"),
         ];
         for (status, expected) in &statuses {
             let r = WeightReading {
