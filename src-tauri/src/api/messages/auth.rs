@@ -66,20 +66,29 @@ pub async fn handle_auth_result(
 
         let state = app.state::<AppState>();
 
-        let scale_connected = state.scale.read().await.connected;
+        // Mark connection as fully authenticated so the printer monitor
+        // can send automatic updates via send_printer_list_to_cloud.
+        state
+            .set_connection_status(crate::state::ConnectionStatus::Connected)
+            .await;
+
+        let (scale_connected, scale_streaming, scale_stream_id) = {
+            let s = state.scale.read().await;
+            (s.connected, s.streaming, s.stream_id.clone())
+        };
         let scale_msg = OutgoingMessage::ScaleStatus {
             payload: ScaleConnectionState {
                 connected: scale_connected,
-                streaming: false,
-                stream_id: None,
+                streaming: scale_streaming,
+                stream_id: scale_stream_id,
             },
         };
         if let Err(e) = state.connection.send_message(scale_msg.to_json()).await {
             warn!("[WS →] Failed to send scale_status after auth: {}", e);
         } else {
             info!(
-                "[WS →] Sent scale_status after auth | connected={}",
-                scale_connected
+                "[WS →] Sent scale_status after auth | connected={} streaming={}",
+                scale_connected, scale_streaming
             );
         }
 
