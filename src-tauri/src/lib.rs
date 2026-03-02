@@ -64,6 +64,11 @@ fn app_log_dir() -> std::path::PathBuf {
 /// Returns a [`WorkerGuard`] that must be held alive for the duration of the program
 /// to ensure the file appender flushes all buffered log records on exit.
 pub fn run(log_level_arg: String) -> WorkerGuard {
+    // Install the ring crypto provider for rustls before any TLS code runs.
+    // Required because multiple crates (tokio-tungstenite, axum-server, reqwest)
+    // all use rustls and rustls 0.23+ requires an explicit default provider.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
     // Build filter string — silence known-noisy third-party crates
     let filter_str = format!(
         "{},tungstenite=warn,tokio_tungstenite=warn,rustls=warn,h2=warn,hyper=warn,tower=warn,tokio_rustls=warn",

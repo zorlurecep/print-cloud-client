@@ -1,6 +1,7 @@
 use crate::protocol::{OutgoingMessage, ScaleReadError, ScaleReading};
 use crate::scale::monitor::reading_to_canonical;
 use crate::state::AppState;
+use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 use tracing::{debug, info, warn};
 
@@ -146,6 +147,7 @@ pub async fn handle_scale_stream_start(
     );
 
     let connection = state.connection.clone();
+    let scale_state = Arc::clone(&state.scale);
     let sid = stream_id.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(reading) = ws_rx.recv().await {
@@ -164,6 +166,15 @@ pub async fn handle_scale_stream_start(
                     sid, e
                 );
                 break;
+            }
+        }
+        // Clean up streaming state so the next scale_stream_start works cleanly.
+        {
+            let mut s = scale_state.write().await;
+            if s.stream_id.as_deref() == Some(sid.as_str()) {
+                s.streaming = false;
+                s.stream_id = None;
+                s.ws_tx = None;
             }
         }
         debug!("[WS] scale_stream forward task ended for stream_id={}", sid);

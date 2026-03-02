@@ -96,10 +96,13 @@ pub async fn refresh_token(app: &AppHandle) -> bool {
     }
 }
 
-/// Clear the stored token and notify the frontend that re-login is required.
+/// Clear the stored token, disconnect the WebSocket, and notify the frontend that re-login is required.
 async fn handle_refresh_failure(app: &AppHandle) {
     let state = app.state::<AppState>();
     state.set_auth_token(None).await;
     warn!("[TOKEN-REFRESH] Token refresh failed — clearing token, prompting re-login");
     let _ = app.emit("auth-required", "Token expired and could not be refreshed. Please log in again.");
+    if let Err(e) = state.connection.disconnect(app).await {
+        warn!("[TOKEN-REFRESH] Failed to disconnect after refresh failure: {}", e);
+    }
 }
