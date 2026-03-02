@@ -18,5 +18,5 @@ pub async fn get_auth_url(app: tauri::AppHandle, state: tauri::State<'_, AppStat
     let base_url = state.get_auth_url().await;
     let device_id = get_machine_id(&app);
     let separator = if base_url.contains('?') { '&' } else { '?' };
-    Ok(format!("{}{}deviceId={}", base_url, separator, device_id))
+    Ok(format!("{}{}machineId={}", base_url, separator, device_id))
 }

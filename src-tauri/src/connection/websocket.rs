@@ -8,10 +8,11 @@
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
-use tracing::{debug, error, info};
+use tracing::{debug, error, info, trace, warn};
 
 use super::traits::Connection;
 
@@ -22,19 +23,19 @@ type WsSender = futures_util::stream::SplitSink<
 
 pub struct WebSocketConnection {
     sender: Arc<Mutex<Option<WsSender>>>,
+    heartbeat_interval_secs: u64,
+    /// Set to true before calling `disconnect()` so the reconnect loop knows
+    /// the drop was intentional and should not trigger a reconnect.
+    intentional_disconnect: Arc<AtomicBool>,
 }
 
 impl WebSocketConnection {
-    pub fn new() -> Self {
+    pub fn new(heartbeat_interval_secs: u64) -> Self {
         Self {
             sender: Arc::new(Mutex::new(None)),
+            heartbeat_interval_secs,
+            intentional_disconnect: Arc::new(AtomicBool::new(false)),
         }
-    }
-}
-
-impl Default for WebSocketConnection {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -42,6 +43,9 @@ impl Default for WebSocketConnection {
 impl Connection for WebSocketConnection {
     async fn connect(&self, url: &str, app: &AppHandle) -> Result<String, String> {
         info!("[WS] Connecting to: {}", url);
+
+        // Clear intentional-disconnect flag for this new session.
+        self.intentional_disconnect.store(false, Ordering::Relaxed);
 
         // Check if already connected
         {
@@ -56,7 +60,7 @@ impl Connection for WebSocketConnection {
         let ws_stream = match connect_async(url).await {
             Ok((stream, response)) => {
                 info!("[WS] Handshake successful | HTTP {}", response.status());
-                debug!("[WS] Response headers: {:?}", response.headers());
+                trace!("[WS] Response headers: {:?}", response.headers());
                 stream
             }
             Err(e) => {
@@ -79,6 +83,7 @@ impl Connection for WebSocketConnection {
         // Spawn a task to handle incoming messages
         let app_handle = app.clone();
         let ws_sender = self.sender.clone();
+        let intentional_disconnect = self.intentional_disconnect.clone();
 
         tauri::async_runtime::spawn(async move {
             while let Some(msg) = read.next().await {
@@ -97,7 +102,7 @@ impl Connection for WebSocketConnection {
                             msg_type,
                             text.len()
                         );
-                        debug!("[WS ←] Full payload: {}", text);
+                        trace!("[WS ←] Full payload: {}", text);
 
                         // Process inline (not spawned) to preserve message ordering.
                         // file_transfer_start must complete before binary frames are read,
@@ -132,23 +137,32 @@ impl Connection for WebSocketConnection {
             }
 
             // Clear the sender when connection is closed
-            let mut sender = ws_sender.lock().await;
-            *sender = None;
+            {
+                let mut sender = ws_sender.lock().await;
+                *sender = None;
+            }
+
+            // If the drop was not intentional, trigger the reconnect loop.
+            if !intentional_disconnect.load(Ordering::Relaxed) {
+                info!("[WS] Connection lost — spawning reconnect loop");
+                spawn_reconnect_loop(app_handle, intentional_disconnect);
+            }
         });
 
         // Spawn a heartbeat task — first tick after one full interval, then every interval
         let ws_sender_heartbeat = self.sender.clone();
+        let heartbeat_secs = self.heartbeat_interval_secs;
         tauri::async_runtime::spawn(async move {
-            let start = tokio::time::Instant::now() + tokio::time::Duration::from_secs(300);
+            let start = tokio::time::Instant::now() + tokio::time::Duration::from_secs(heartbeat_secs);
             let mut interval =
-                tokio::time::interval_at(start, tokio::time::Duration::from_secs(300));
+                tokio::time::interval_at(start, tokio::time::Duration::from_secs(heartbeat_secs));
             loop {
                 interval.tick().await;
                 let mut sender_guard = ws_sender_heartbeat.lock().await;
                 if let Some(ref mut sender) = *sender_guard {
-                    let heartbeat_msg = r#"{"type":"heartbeat"}"#;
+                    let heartbeat_msg = crate::protocol::OutgoingMessage::Heartbeat.to_json();
                     info!("[WS →] Sending heartbeat");
-                    match sender.send(Message::Text(heartbeat_msg.to_string())).await {
+                    match sender.send(Message::Text(heartbeat_msg)).await {
                         Ok(_) => {
                             debug!("[WS →] Heartbeat sent successfully");
                         }
@@ -170,6 +184,9 @@ impl Connection for WebSocketConnection {
 
     async fn disconnect(&self, app: &AppHandle) -> Result<String, String> {
         info!("[WS] Disconnecting");
+
+        // Signal that this drop is intentional so the reconnect loop does not fire.
+        self.intentional_disconnect.store(true, Ordering::Relaxed);
 
         let mut sender_guard = self.sender.lock().await;
 
@@ -204,10 +221,10 @@ impl Connection for WebSocketConnection {
                 if let Some(token) = v.get_mut("payload").and_then(|p| p.get_mut("token")) {
                     *token = serde_json::Value::String("[REDACTED]".to_string());
                 }
-                debug!("[WS →] Full payload: {}", v);
+                trace!("[WS →] Full payload: {}", v);
             }
         } else {
-            debug!("[WS →] Full payload: {}", message);
+            trace!("[WS →] Full payload: {}", message);
         }
 
         let mut sender_guard = self.sender.lock().await;
@@ -215,7 +232,7 @@ impl Connection for WebSocketConnection {
         if let Some(ref mut sender) = *sender_guard {
             match sender.send(Message::Text(message.clone())).await {
                 Ok(_) => {
-                    debug!("[WS →] Message sent successfully");
+                    trace!("[WS →] Message sent successfully");
                     Ok("Message sent".to_string())
                 }
                 Err(e) => {
@@ -240,5 +257,133 @@ impl Connection for WebSocketConnection {
         } else {
             "disconnected".to_string()
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reconnect loop
+// ---------------------------------------------------------------------------
+
+/// Spawns a background task that attempts to reconnect with exponential backoff.
+///
+/// Reads `max_reconnect_attempts` and `reconnect_delay_secs` from the stored config.
+/// If a token is available it re-authenticates automatically after reconnecting.
+/// Stops early if `intentional_disconnect` is set (e.g. explicit user disconnect).
+fn spawn_reconnect_loop(app: AppHandle, intentional_disconnect: Arc<AtomicBool>) {
+    tauri::async_runtime::spawn(async move {
+        use crate::state::{AppState, ConnectionStatus};
+
+        let state = app.state::<AppState>();
+        let (max_attempts, base_delay_secs) = {
+            let cfg = state.config.read().await;
+            (cfg.max_reconnect_attempts, cfg.reconnect_delay_secs)
+        };
+
+        let mut attempt = 0u32;
+
+        loop {
+            if intentional_disconnect.load(Ordering::Relaxed) {
+                info!("[WS] Reconnect loop: intentional disconnect detected, stopping");
+                return;
+            }
+
+            if max_reconnect_attempts_exceeded(max_attempts, attempt) {
+                error!(
+                    "[WS] Reconnect loop: gave up after {} attempts",
+                    attempt
+                );
+                state
+                    .set_connection_status(ConnectionStatus::Error(
+                        "Max reconnection attempts reached".to_string(),
+                    ))
+                    .await;
+                let _ = app.emit("ws-status", "failed");
+                return;
+            }
+
+            attempt += 1;
+
+            // Exponential backoff: delay = base * 2^(attempt-1), capped at 60 s
+            let delay_secs = (base_delay_secs * (1u64 << (attempt - 1).min(6))).min(60);
+            warn!(
+                "[WS] Reconnect attempt {}/{} in {}s",
+                attempt,
+                if max_attempts == 0 { "∞".to_string() } else { max_attempts.to_string() },
+                delay_secs,
+            );
+
+            state
+                .set_connection_status(ConnectionStatus::Reconnecting { attempt })
+                .await;
+            let _ = app.emit("ws-status", format!("reconnecting:{}", attempt));
+
+            tokio::time::sleep(tokio::time::Duration::from_secs(delay_secs)).await;
+
+            if intentional_disconnect.load(Ordering::Relaxed) {
+                return;
+            }
+
+            let url = state.get_ws_url().await;
+            match state.connection.connect(&url, &app).await {
+                Ok(_) => {
+                    info!("[WS] Reconnect attempt {} succeeded", attempt);
+                    // Re-authenticate if a token is stored
+                    if let Some(token) = state.get_auth_token().await {
+                        state
+                            .set_connection_status(ConnectionStatus::Authenticating)
+                            .await;
+                        // Auth is sent from handle_welcome when the server sends "welcome"
+                        // — we just need the token to be present in state, which it already is.
+                        // Re-store to ensure it is set (it persists across reconnects).
+                        state.set_auth_token(Some(token)).await;
+                    } else {
+                        state
+                            .set_connection_status(ConnectionStatus::Connected)
+                            .await;
+                    }
+                    return;
+                }
+                Err(e) => {
+                    warn!("[WS] Reconnect attempt {} failed: {}", attempt, e);
+                    // Loop continues — will wait and retry
+                }
+            }
+        }
+    });
+}
+
+/// Returns true when the attempt limit has been reached.
+/// `max_attempts == 0` means unlimited.
+fn max_reconnect_attempts_exceeded(max_attempts: u32, attempt: u32) -> bool {
+    max_attempts > 0 && attempt >= max_attempts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlimited_attempts_never_exceeded() {
+        assert!(!max_reconnect_attempts_exceeded(0, 0));
+        assert!(!max_reconnect_attempts_exceeded(0, 100));
+        assert!(!max_reconnect_attempts_exceeded(0, u32::MAX));
+    }
+
+    #[test]
+    fn limited_attempts_not_exceeded_before_limit() {
+        assert!(!max_reconnect_attempts_exceeded(5, 0));
+        assert!(!max_reconnect_attempts_exceeded(5, 4));
+    }
+
+    #[test]
+    fn limited_attempts_exceeded_at_and_after_limit() {
+        assert!(max_reconnect_attempts_exceeded(5, 5));
+        assert!(max_reconnect_attempts_exceeded(5, 6));
+    }
+
+    #[test]
+    fn limit_of_one_exceeded_after_first_attempt() {
+        assert!(!max_reconnect_attempts_exceeded(1, 0));
+        assert!(max_reconnect_attempts_exceeded(1, 1));
     }
 }

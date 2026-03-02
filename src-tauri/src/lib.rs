@@ -11,12 +11,13 @@
 pub mod api;
 pub mod connection;
 pub mod errors;
-pub mod hardware;
+pub mod printer;
+pub mod protocol;
 pub mod scale;
 pub mod state;
 
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use connection::WebSocketConnection;
 use state::AppState;
@@ -82,7 +83,8 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
     let (non_blocking, guard) = tracing_appender::non_blocking(file_appender);
 
     let stdout_timer = tracing_subscriber::fmt::time::ChronoLocal::new("%H:%M:%S%.3f".to_string());
-    let file_timer = tracing_subscriber::fmt::time::ChronoLocal::new("%Y-%m-%d %H:%M:%S%.3f".to_string());
+    let file_timer =
+        tracing_subscriber::fmt::time::ChronoLocal::new("%Y-%m-%d %H:%M:%S%.3f".to_string());
 
     tracing_subscriber::registry()
         .with(env_filter)
@@ -110,10 +112,9 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
             // Printer commands
             api::printer::list_printers,
             api::printer::get_default_printer,
-            api::printer::test_print,
-            api::printer::toggle_printer_backend,
-            api::printer::get_printer_backend_mode,
             api::printer::send_printers_to_cloud,
+            api::printer::test_print,
+            api::printer::print_custom_file,
             api::printer::collect_printer_diagnostics,
             api::printer::get_diagnostics_directory,
             // Scale commands
@@ -157,7 +158,8 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
                 config.ws_url(),
                 config.auth_url()
             );
-            app.manage(AppState::with_config(Arc::new(WebSocketConnection::new()), config));
+            let ws_connection = Arc::new(WebSocketConnection::new(config.heartbeat_interval_secs));
+            app.manage(AppState::with_config(ws_connection, config));
 
             // Start the printer monitor
             let app_handle = app.handle().clone();
@@ -168,12 +170,16 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
             });
 
             // Start the scale monitor
-            let scale_state = Arc::clone(&app.state::<AppState>().scale);
+            let app_state = app.state::<AppState>();
+            let scale_state = Arc::clone(&app_state.scale);
+            let scale_reconnect_ms = app_state.config.try_read()
+                .map(|c| c.scale_reconnect_interval_ms)
+                .unwrap_or(5000);
             let scale_app_handle = app.handle().clone();
             let scale_stop = Arc::new(AtomicBool::new(false));
             tauri::async_runtime::spawn(async move {
                 tokio::task::spawn_blocking(move || {
-                    scale::monitor::start_monitor(scale_app_handle, scale_state, scale_stop);
+                    scale::monitor::start_monitor(scale_app_handle, scale_state, scale_stop, scale_reconnect_ms);
                 })
                 .await
                 .ok();

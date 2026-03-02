@@ -13,6 +13,7 @@ NC='\033[0m' # No Color
 # Parse command line arguments
 BUILD_TYPE="release"
 NO_BUNDLE=true
+RUN_TESTS=false
 while [[ $# -gt 0 ]]; do
     case $1 in
         -d|--debug)
@@ -27,6 +28,10 @@ while [[ $# -gt 0 ]]; do
             NO_BUNDLE=false
             shift
             ;;
+        -t|--test)
+            RUN_TESTS=true
+            shift
+            ;;
         -h|--help)
             echo "Usage: $0 [OPTIONS]"
             echo ""
@@ -34,18 +39,21 @@ while [[ $# -gt 0 ]]; do
             echo "  -d, --debug      Build in debug mode"
             echo "  -r, --release    Build in release mode (default)"
             echo "  -b, --bundle     Create app bundle/installers (default: disabled)"
+            echo "  -t, --test       Run tests before building"
             echo "  -h, --help       Show this help message"
             echo ""
             echo "Examples:"
             echo "  $0              # Release build without bundle"
             echo "  $0 -d           # Debug build without bundle"
+            echo "  $0 -t           # Run tests then release build"
+            echo "  $0 -d -t        # Run tests then debug build"
             echo "  $0 -b           # Release build with bundle"
             echo "  $0 -d -b        # Debug build with bundle"
             exit 0
             ;;
         *)
             echo -e "${RED}Unknown option: $1${NC}"
-            echo "Usage: $0 [-d|--debug] [-r|--release] [-b|--bundle] [-h|--help]"
+            echo "Usage: $0 [-d|--debug] [-r|--release] [-b|--bundle] [-t|--test] [-h|--help]"
             exit 1
             ;;
     esac
@@ -56,6 +64,9 @@ if [ "$NO_BUNDLE" = true ]; then
     echo "Bundling: disabled (default)"
 else
     echo "Bundling: enabled"
+fi
+if [ "$RUN_TESTS" = true ]; then
+    echo "Tests: enabled"
 fi
 echo ""
 
@@ -100,6 +111,16 @@ echo -e "${GREEN}✓ Tauri CLI installed${NC}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
+
+# Run tests if requested
+if [ "$RUN_TESTS" = true ]; then
+    echo ""
+    echo "=== Running tests ==="
+    cd src-tauri
+    cargo test
+    echo -e "${GREEN}✓ All tests passed${NC}"
+    cd ..
+fi
 
 echo ""
 echo "=== Installing frontend dependencies ==="

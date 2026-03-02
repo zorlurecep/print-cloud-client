@@ -136,3 +136,100 @@ impl PrinterInfo {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bare(name: &str) -> PrinterInfo {
+        PrinterInfo {
+            name: name.to_string(),
+            is_default: false,
+            state: PrinterState::Idle,
+            state_message: String::new(),
+            is_accepting_jobs: true,
+            make_and_model: String::new(),
+            device_uri: String::new(),
+            uuid: None,
+            is_discovered: false,
+            is_temporary: false,
+            is_local: false,
+            options: HashMap::new(),
+        }
+    }
+
+    fn with_uuid(name: &str, uuid: &str) -> PrinterInfo {
+        PrinterInfo {
+            uuid: Some(uuid.to_string()),
+            ..bare(name)
+        }
+    }
+
+    // --- PrinterState::from_i32 ---
+
+    #[test]
+    fn state_from_i32_known_values() {
+        assert_eq!(PrinterState::from_i32(3), PrinterState::Idle);
+        assert_eq!(PrinterState::from_i32(4), PrinterState::Processing);
+        assert_eq!(PrinterState::from_i32(5), PrinterState::Stopped);
+    }
+
+    #[test]
+    fn state_from_i32_unknown_fallback() {
+        assert_eq!(PrinterState::from_i32(0), PrinterState::Unknown);
+        assert_eq!(PrinterState::from_i32(99), PrinterState::Unknown);
+        assert_eq!(PrinterState::from_i32(-1), PrinterState::Unknown);
+    }
+
+    // --- PrinterInfo::id ---
+
+    #[test]
+    fn id_returns_uuid_when_present() {
+        let p = with_uuid("HP LaserJet", "uuid-1234");
+        assert_eq!(p.id(), "uuid-1234");
+    }
+
+    #[test]
+    fn id_falls_back_to_name_when_no_uuid() {
+        let p = bare("HP LaserJet");
+        assert_eq!(p.id(), "HP LaserJet");
+    }
+
+    // --- PrinterInfo::matches ---
+
+    #[test]
+    fn matches_by_uuid_when_both_present() {
+        let a = with_uuid("HP", "uuid-abc");
+        let b = with_uuid("Different Name", "uuid-abc");
+        assert!(a.matches(&b));
+    }
+
+    #[test]
+    fn no_match_when_uuids_differ() {
+        let a = with_uuid("HP", "uuid-abc");
+        let b = with_uuid("HP", "uuid-xyz");
+        assert!(!a.matches(&b));
+    }
+
+    #[test]
+    fn matches_by_name_when_uuid_absent() {
+        let a = bare("HP LaserJet");
+        let b = bare("HP LaserJet");
+        assert!(a.matches(&b));
+    }
+
+    #[test]
+    fn no_match_when_names_differ_and_no_uuid() {
+        let a = bare("HP LaserJet");
+        let b = bare("Epson");
+        assert!(!a.matches(&b));
+    }
+
+    #[test]
+    fn matches_by_name_when_one_side_missing_uuid() {
+        let a = with_uuid("HP", "uuid-abc");
+        let b = bare("HP");
+        // One side has no UUID — falls back to name comparison
+        assert!(a.matches(&b));
+    }
+}

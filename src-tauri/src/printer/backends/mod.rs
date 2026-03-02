@@ -1,5 +1,3 @@
-pub mod mock;
-
 #[cfg(target_os = "macos")]
 pub mod macos;
 
@@ -11,5 +9,3 @@ pub use macos::MacOSBackend;
 
 #[cfg(target_os = "windows")]
 pub use windows::WindowsBackend;
-
-pub use mock::MockBackend;

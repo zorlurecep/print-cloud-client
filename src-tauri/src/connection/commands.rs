@@ -27,7 +27,7 @@ pub(crate) fn get_machine_id(app: &AppHandle) -> String {
         }
 
         // Generate a new UUID and persist it
-        let new_id = format!("uuid-{}", uuid::Uuid::new_v4());
+        let new_id = uuid::Uuid::new_v4().to_string();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -39,7 +39,7 @@ pub(crate) fn get_machine_id(app: &AppHandle) -> String {
 
     // Last-resort fallback: ephemeral UUID (should not normally happen)
     warn!("Could not resolve app data dir; using ephemeral machine ID");
-    format!("uuid-{}", uuid::Uuid::new_v4())
+    uuid::Uuid::new_v4().to_string()
 }
 
 /// Get the human-readable device name to report to the cloud service.
@@ -117,48 +117,54 @@ pub async fn connect_with_token(
 }
 
 #[tauri::command]
-pub async fn poll_for_token(max_attempts: u32, interval_ms: u64) -> Result<String, String> {
+pub async fn poll_for_token(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
     debug!("Poll for token command received");
 
     use crate::api::auth_bridge;
-    use std::sync::Arc;
-    use tokio::sync::Mutex;
 
-    // Create shared token storage
-    let token_store = Arc::new(Mutex::new(None));
-    let token_store_clone = token_store.clone();
+    // Clear any stale token from a previous login flow before starting to poll.
+    *state.auth_bridge_token.lock().await = None;
 
-    // Start auth bridge server in background
+    // Start the auth bridge server only once: if it is already listening on
+    // port 34521 this spawn will error and log, but the existing server is
+    // still functional and shares the same token store via AppState.
+    let token_store_for_server = state.auth_bridge_token.clone();
+    let _app = app.clone();
     tokio::spawn(async move {
-        if let Err(e) = auth_bridge::start_auth_bridge_server(token_store_clone).await {
-            tracing::error!("Auth bridge server error: {}", e);
+        if let Err(e) = auth_bridge::start_auth_bridge_server(token_store_for_server).await {
+            // "Address already in use" is expected on re-login; log at debug.
+            tracing::debug!("Auth bridge server: {}", e);
         }
     });
 
-    // Give server time to start
-    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+    // Give the server a moment to bind on first launch.
+    tokio::time::sleep(tokio::time::Duration::from_millis(300)).await;
 
-    // Poll for token
-    for attempt in 0..max_attempts {
-        debug!("[HTTP] Auth bridge poll {}/{}", attempt + 1, max_attempts);
-
-        let token_guard = token_store.lock().await;
+    // Poll indefinitely with exponential backoff until the browser delivers a token.
+    // Starts at 500 ms, doubles each attempt, caps at 5 s.
+    let mut attempt = 0u32;
+    loop {
+        let token_guard = state.auth_bridge_token.lock().await;
         if let Some(token) = token_guard.as_ref() {
             let token_value = token.clone();
-            drop(token_guard); // Release lock before returning
+            drop(token_guard);
             info!(
-                "[HTTP] Auth bridge: token received (length={})",
+                "[HTTP] Auth bridge: token received after {} poll(s) (length={})",
+                attempt + 1,
                 token_value.len()
             );
             return Ok(token_value);
         }
         drop(token_guard);
 
-        // Wait before next attempt
-        tokio::time::sleep(tokio::time::Duration::from_millis(interval_ms)).await;
+        attempt += 1;
+        let delay_ms = (500u64 * (1u64 << attempt.min(4))).min(5_000);
+        debug!("[HTTP] Auth bridge poll #{} — waiting {}ms", attempt, delay_ms);
+        tokio::time::sleep(tokio::time::Duration::from_millis(delay_ms)).await;
     }
-
-    Err("Token not found within timeout period".to_string())
 }
 
 #[tauri::command]
