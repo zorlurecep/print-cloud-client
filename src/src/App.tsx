@@ -80,10 +80,7 @@ function App() {
       const authUrl = await invoke<string>('get_auth_url');
       await open(authUrl);
 
-      const token = await invoke<string>('poll_for_token', {
-        maxAttempts: 30,
-        intervalMs: 2000,
-      });
+      const token = await invoke<string>('poll_for_token');
 
       if (token) {
         setConnectionStatus('connecting');

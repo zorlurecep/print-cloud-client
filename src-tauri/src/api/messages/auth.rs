@@ -92,6 +92,14 @@ pub async fn handle_auth_result(
             "auth-result",
             serde_json::json!({ "success": false, "message": msg }),
         );
+
+        // Clear the stored token and disconnect intentionally so the reconnect
+        // loop does not retry with the same rejected token.
+        let state = app.state::<AppState>();
+        state.set_auth_token(None).await;
+        if let Err(e) = state.connection.disconnect(app).await {
+            warn!("[WS] Failed to disconnect after auth failure: {}", e);
+        }
     }
     Ok(())
 }

@@ -15,6 +15,10 @@ use crate::connection::Connection;
 use crate::printer::{PrinterBackend, PrinterMonitor};
 use crate::scale::types::ScaleState;
 
+/// Shared token store for the auth bridge server.
+/// The server is started once and this store is polled by `poll_for_token`.
+pub type AuthBridgeTokenStore = Arc<Mutex<Option<String>>>;
+
 /// Connection status state machine.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConnectionStatus {
@@ -84,6 +88,9 @@ pub struct AppState {
 
     /// In-progress binary file transfer (at most one at a time)
     pub active_transfer: Arc<Mutex<Option<ActiveTransfer>>>,
+
+    /// Token store shared with the auth bridge server (started once at app init).
+    pub auth_bridge_token: AuthBridgeTokenStore,
 }
 
 impl AppState {
@@ -102,6 +109,7 @@ impl AppState {
             printer_backend: backend,
             scale: Arc::new(RwLock::new(ScaleState::default())),
             active_transfer: Arc::new(Mutex::new(None)),
+            auth_bridge_token: Arc::new(Mutex::new(None)),
         }
     }
 

@@ -149,6 +149,10 @@ pub async fn handle_scale_stream_start(
     let sid = stream_id.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(reading) = ws_rx.recv().await {
+            info!(
+                "[WS →] scale_reading stream | stream_id={} weight={} {}",
+                sid, reading.weight, reading.unit
+            );
             let msg = OutgoingMessage::ScaleReading {
                 payload: reading,
                 request_id: None,

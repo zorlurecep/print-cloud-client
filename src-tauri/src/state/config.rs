@@ -44,7 +44,7 @@ impl Default for AppConfig {
         Self {
             auth_base_url: "https://main.ats.yoa-lab.com".to_string(),
             ws_base_url: "https://main.pcs.yoa-lab.com".to_string(),
-            max_reconnect_attempts: 5,
+            max_reconnect_attempts: 0,
             reconnect_delay_secs: 5,
             heartbeat_interval_secs: 30,
             connection_timeout_secs: 10,
