@@ -12,7 +12,7 @@ mod transfer;
 pub use printer::send_printer_list;
 pub use transfer::handle_binary_frame;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tracing::{debug, info, trace, warn};
 
 pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
@@ -46,6 +46,17 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
         "get_logs" => logs::handle_get_logs(app, message).await,
         "heartbeat_ack" => {
             debug!("[WS ←] Heartbeat acknowledged by server");
+            // Proactively refresh the token when it reaches 80% of its TTL,
+            // so reconnects after expiry never need to wait for a reactive refresh.
+            let state = app.state::<crate::state::AppState>();
+            if state.get_auth_token().await.is_some() && state.should_proactive_refresh().await {
+                let app_clone = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if crate::api::token_refresh::refresh_token(&app_clone).await {
+                        info!("[TOKEN-REFRESH] Proactive token refresh succeeded");
+                    }
+                });
+            }
             Ok(())
         }
         unknown => {

@@ -37,6 +37,11 @@ pub struct AppConfig {
 
     /// How long the scale monitor waits between reconnect attempts, in milliseconds
     pub scale_reconnect_interval_ms: u64,
+
+    /// Expected token lifetime in seconds (used to compute when to proactively refresh).
+    /// Set this to match TOKEN_EXPIRY_HOURS * 3600 on the auth service.
+    /// PCC will refresh when the token is 80% through its lifetime.
+    pub token_ttl_secs: u64,
 }
 
 impl Default for AppConfig {
@@ -51,6 +56,7 @@ impl Default for AppConfig {
             file_transfer_timeout_secs: 60,
             printer_monitor_interval_secs: 5,
             scale_reconnect_interval_ms: 5000,
+            token_ttl_secs: 3600, // 1 hour default — match TOKEN_EXPIRY_HOURS
         }
     }
 }
