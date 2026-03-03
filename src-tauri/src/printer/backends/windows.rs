@@ -9,7 +9,7 @@ use std::path::Path;
 use tracing::{debug, error, info, trace, warn};
 use windows::core::PCWSTR;
 use windows::Win32::{
-    Foundation::*,
+
     Graphics::{Gdi::*, Printing::*},
     Storage::Xps::*,
 };
@@ -119,15 +119,48 @@ impl WindowsBackend {
                     None
                 };
 
-                let (state, message) = if (info.Status
-                    & (PRINTER_STATUS_PAUSED | PRINTER_STATUS_OFFLINE | PRINTER_STATUS_ERROR))
-                    != 0
+                // Map Windows PRINTER_STATUS_* flags to IPP-style reason tokens.
+                // This gives consumers the same vocabulary on both platforms.
+                let mut state_reasons: Vec<String> = Vec::new();
+                let s = info.Status;
+                if (s & PRINTER_STATUS_PAPER_JAM)         != 0 { state_reasons.push("media-jam".into()); }
+                if (s & PRINTER_STATUS_PAPER_OUT)         != 0 { state_reasons.push("media-empty".into()); }
+                if (s & PRINTER_STATUS_MANUAL_FEED)       != 0 { state_reasons.push("media-needed".into()); }
+                if (s & PRINTER_STATUS_PAPER_PROBLEM)     != 0 { state_reasons.push("media-problem".into()); }
+                if (s & PRINTER_STATUS_OUTPUT_BIN_FULL)   != 0 { state_reasons.push("output-full".into()); }
+                if (s & PRINTER_STATUS_TONER_LOW)         != 0 { state_reasons.push("toner-low".into()); }
+                if (s & PRINTER_STATUS_NO_TONER)          != 0 { state_reasons.push("toner-empty".into()); }
+                if (s & PRINTER_STATUS_DOOR_OPEN)         != 0 { state_reasons.push("door-open".into()); }
+                if (s & PRINTER_STATUS_OFFLINE)           != 0 { state_reasons.push("offline".into()); }
+                if (s & PRINTER_STATUS_OUT_OF_MEMORY)     != 0 { state_reasons.push("spool-area-full".into()); }
+                if (s & PRINTER_STATUS_USER_INTERVENTION) != 0 { state_reasons.push("user-intervention-required".into()); }
+                if (s & PRINTER_STATUS_PAUSED)            != 0 { state_reasons.push("paused".into()); }
+
+                let state = if (s & (PRINTER_STATUS_PAUSED
+                    | PRINTER_STATUS_OFFLINE
+                    | PRINTER_STATUS_ERROR
+                    | PRINTER_STATUS_PAPER_JAM
+                    | PRINTER_STATUS_PAPER_OUT
+                    | PRINTER_STATUS_NO_TONER
+                    | PRINTER_STATUS_DOOR_OPEN
+                    | PRINTER_STATUS_USER_INTERVENTION)) != 0
                 {
-                    (PrinterState::Stopped, "Stopped/Offline")
-                } else if (info.Status & (PRINTER_STATUS_PRINTING | PRINTER_STATUS_BUSY)) != 0 {
-                    (PrinterState::Processing, "Processing")
+                    PrinterState::Stopped
+                } else if (s & (PRINTER_STATUS_PRINTING | PRINTER_STATUS_BUSY)) != 0 {
+                    PrinterState::Processing
                 } else {
-                    (PrinterState::Idle, "Ready")
+                    PrinterState::Idle
+                };
+
+                let state_message = if state_reasons.is_empty() {
+                    match state {
+                        PrinterState::Idle       => "Ready".to_string(),
+                        PrinterState::Processing => "Processing".to_string(),
+                        PrinterState::Stopped    => "Stopped".to_string(),
+                        PrinterState::Unknown    => String::new(),
+                    }
+                } else {
+                    state_reasons.join(", ")
                 };
 
                 let mut options = HashMap::new();
@@ -141,7 +174,7 @@ impl WindowsBackend {
                 trace!(
                     "[Windows] Found printer: {} (status: {}, driver: {})",
                     name,
-                    message,
+                    state_message,
                     driver
                 );
 
@@ -149,7 +182,8 @@ impl WindowsBackend {
                     name,
                     is_default: (info.Attributes & PRINTER_ATTRIBUTE_DEFAULT) != 0,
                     state,
-                    state_message: message.to_string(),
+                    state_message,
+                    state_reasons,
                     is_accepting_jobs: (info.Status & PRINTER_STATUS_OFFLINE) == 0,
                     make_and_model: driver,
                     device_uri: port,
@@ -353,7 +387,7 @@ impl PrinterOperations for WindowsBackend {
                 let bmp_height = bitmap.height() as i32;
                 let pixels = bitmap.as_rgba_bytes();
 
-                let mut bmi = BITMAPINFO {
+                let bmi = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
                         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                         biWidth: bmp_width,

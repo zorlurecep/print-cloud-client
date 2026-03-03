@@ -27,6 +27,8 @@ pub struct WebSocketConnection {
     /// Set to true before calling `disconnect()` so the reconnect loop knows
     /// the drop was intentional and should not trigger a reconnect.
     intentional_disconnect: Arc<AtomicBool>,
+    /// Incremented on each connect() so stale heartbeat tasks from old connections exit.
+    heartbeat_generation: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl WebSocketConnection {
@@ -35,6 +37,7 @@ impl WebSocketConnection {
             sender: Arc::new(Mutex::new(None)),
             heartbeat_interval_secs,
             intentional_disconnect: Arc::new(AtomicBool::new(false)),
+            heartbeat_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 }
@@ -46,6 +49,9 @@ impl Connection for WebSocketConnection {
 
         // Clear intentional-disconnect flag for this new session.
         self.intentional_disconnect.store(false, Ordering::Relaxed);
+
+        // Bump generation so any lingering heartbeat task from a previous connection exits.
+        let my_gen = self.heartbeat_generation.fetch_add(1, Ordering::Relaxed) + 1;
 
         // Check if already connected
         {
@@ -152,12 +158,18 @@ impl Connection for WebSocketConnection {
         // Spawn a heartbeat task — first tick after one full interval, then every interval
         let ws_sender_heartbeat = self.sender.clone();
         let heartbeat_secs = self.heartbeat_interval_secs;
+        let gen_flag = self.heartbeat_generation.clone();
         tauri::async_runtime::spawn(async move {
             let start = tokio::time::Instant::now() + tokio::time::Duration::from_secs(heartbeat_secs);
             let mut interval =
                 tokio::time::interval_at(start, tokio::time::Duration::from_secs(heartbeat_secs));
             loop {
                 interval.tick().await;
+                // Exit if a newer connection has been established.
+                if gen_flag.load(Ordering::Relaxed) != my_gen {
+                    debug!("[WS] Heartbeat task superseded by newer connection, exiting");
+                    break;
+                }
                 let mut sender_guard = ws_sender_heartbeat.lock().await;
                 if let Some(ref mut sender) = *sender_guard {
                     let heartbeat_msg = crate::protocol::OutgoingMessage::Heartbeat.to_json();

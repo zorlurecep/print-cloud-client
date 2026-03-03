@@ -13,15 +13,174 @@ use tracing::{debug, error, info, trace, warn};
 
 pub struct MacOSBackend;
 
+/// Simple percent-decode for the path/query components of a `usb://` URI.
+/// Only handles `%XX` sequences; `+` is not treated as a space (CUPS doesn't
+/// encode spaces that way in device-uris).
+fn urlencoding_decode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            let hi = chars.next().unwrap_or('0');
+            let lo = chars.next().unwrap_or('0');
+            if let Ok(byte) = u8::from_str_radix(&format!("{}{}", hi, lo), 16) {
+                out.push(byte as char);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 impl MacOSBackend {
     pub fn new() -> Self {
         info!("[MacOS] MacOS printer backend initialized");
         Self
     }
 
+    /// Check whether a USB printer is physically connected by querying IOKit
+    /// via `ioreg -p IOUSB`.
+    ///
+    /// This is the same data source that macOS Printers & Scanners uses and
+    /// reflects device removal **immediately** on cable unplug — unlike the
+    /// CUPS scheduler which only updates when a job triggers a connection.
+    ///
+    /// We match on serial number (extracted from the CUPS `device-uri`) since
+    /// that uniquely identifies the physical device across ports and hubs.
+    ///
+    /// If the device-uri has no serial, we fall back to matching on the USB
+    /// product name string from the printer name.
+    ///
+    /// Returns `true` if the device is physically present, `false` if absent.
+    fn usb_printer_present(device_uri: &str, printer_name: &str) -> bool {
+        // Only applies to USB printers.
+        if !device_uri.starts_with("usb://") {
+            return true; // Network/IPP printers — don't gate on USB presence.
+        }
+
+        // Extract serial from URI: usb://Vendor/Model?serial=XXXX
+        let serial = device_uri
+            .split('?')
+            .nth(1)
+            .and_then(|qs| {
+                qs.split('&').find_map(|kv| {
+                    kv.strip_prefix("serial=")
+                        .map(|s| urlencoding_decode(s))
+                })
+            });
+
+        let output = match std::process::Command::new("ioreg")
+            .args(["-p", "IOUSB", "-l"])
+            .output()
+        {
+            Ok(o) => o,
+            Err(e) => {
+                warn!("[MacOS] ioreg failed: {}", e);
+                return true; // Fail open — don't mark as offline if ioreg errors.
+            }
+        };
+
+        let text = String::from_utf8_lossy(&output.stdout);
+
+        if let Some(ref sn) = serial {
+            // Match kUSBSerialNumberString or USB Serial Number
+            let found = text.contains(&format!("\"kUSBSerialNumberString\" = \"{}\"", sn))
+                || text.contains(&format!("\"USB Serial Number\" = \"{}\"", sn));
+            if !found {
+                debug!(
+                    "[MacOS] USB printer \"{}\" serial {} not found in ioreg — offline",
+                    printer_name, sn
+                );
+            }
+            found
+        } else {
+            // No serial: fall back to matching on product name extracted from URI.
+            // usb://Brother/HL-L2310D%20series → "HL-L2310D series"
+            let product_encoded = device_uri
+                .trim_start_matches("usb://")
+                .splitn(2, '/')
+                .nth(1)
+                .unwrap_or("")
+                .split('?')
+                .next()
+                .unwrap_or("");
+            let product = urlencoding_decode(product_encoded);
+            if product.is_empty() {
+                return true; // Can't determine product — fail open.
+            }
+            let found = text.contains(&format!("\"USB Product Name\" = \"{}\"", product))
+                || text.contains(&format!("\"kUSBProductString\" = \"{}\"", product));
+            if !found {
+                debug!(
+                    "[MacOS] USB printer \"{}\" product {:?} not found in ioreg — offline",
+                    printer_name, product
+                );
+            }
+            found
+        }
+    }
+
     fn list_local_printers() -> Result<Vec<PrinterInfo>> {
         trace!("[MacOS] Listing local printers via CUPS");
         let mut printers: Vec<PrinterInfo> = Vec::new();
+
+        let mut enumerate_cb =
+            |_: u32, dest: &Destination, printers: &mut Vec<PrinterInfo>| {
+                let mut opts: HashMap<String, String> = dest
+                    .options
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+
+                // Determine USB physical presence via IOKit (ioreg) — the
+                // same source macOS Printers & Scanners uses.  CUPS scheduler
+                // state is stale until a print job triggers a connection;
+                // ioreg reflects cable-unplug immediately.
+                let device_uri = opts
+                    .get("device-uri")
+                    .cloned()
+                    .unwrap_or_default();
+                if !device_uri.is_empty()
+                    && !Self::usb_printer_present(&device_uri, &dest.name)
+                {
+                    debug!(
+                        "[MacOS] Printer \"{}\" not in ioreg USB tree — marking Stopped/offline",
+                        dest.name
+                    );
+                    opts.insert("printer-state".to_string(), "5".to_string());
+                    opts.insert(
+                        "printer-is-accepting-jobs".to_string(),
+                        "false".to_string(),
+                    );
+                    // Prepend offline reason without discarding any existing reasons.
+                    let existing = opts
+                        .remove("printer-state-reasons")
+                        .unwrap_or_default();
+                    let reasons = if existing.is_empty() || existing == "none" {
+                        "offline".to_string()
+                    } else {
+                        format!("offline,{}", existing)
+                    };
+                    opts.insert("printer-state-reasons".to_string(), reasons);
+                }
+
+                trace!(
+                    "[MacOS] Found printer: {} (default: {}, state: {:?}, accepting: {:?}, reasons: {:?})",
+                    dest.name,
+                    dest.is_default,
+                    opts.get("printer-state"),
+                    opts.get("printer-is-accepting-jobs"),
+                    opts.get("printer-state-reasons"),
+                );
+                if tracing::enabled!(tracing::Level::TRACE) {
+                    for (k, v) in &opts {
+                        trace!("[MacOS]   option: {} = {}", k, v);
+                    }
+                }
+                printers.push(PrinterInfo::new(dest.name.clone(), dest.is_default, opts));
+                true
+            };
 
         enum_destinations(
             cups_ptype_e_CUPS_PRINTER_LOCAL,
@@ -29,21 +188,7 @@ impl MacOSBackend {
             None,
             0,
             0,
-            &mut |_: u32, dest: &Destination, printers: &mut Vec<PrinterInfo>| {
-                let opts: HashMap<String, String> = dest
-                    .options
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
-
-                trace!(
-                    "[MacOS] Found printer: {} (default: {})",
-                    dest.name,
-                    dest.is_default
-                );
-                printers.push(PrinterInfo::new(dest.name.clone(), dest.is_default, opts));
-                true
-            },
+            &mut enumerate_cb,
             &mut printers,
         )
         .map_err(|e| {

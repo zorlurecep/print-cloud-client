@@ -16,6 +16,11 @@ use tracing::{debug, info, trace, warn};
 /// Two-loop reconnect pattern:
 ///   Outer loop — device acquisition / reconnect
 ///   Inner loop — continuous read until device error
+///
+/// The `HidApi` instance is created **once** before the loop.  Re-creating it on
+/// every reconnect attempt would spawn a new `IOHIDManager` session on macOS on
+/// each iteration, which on macOS 15 Sequoia+ can re-trigger the Accessories
+/// privacy-permission check and temporarily hide the device from enumeration.
 pub fn start_monitor(
     app_handle: tauri::AppHandle,
     state: Arc<RwLock<ScaleState>>,
@@ -25,20 +30,36 @@ pub fn start_monitor(
     let reconnect_poll_interval = Duration::from_millis(reconnect_interval_ms);
     info!("Scale monitor starting");
 
+    // Initialise HidApi once — owns the IOHIDManager session for the lifetime of
+    // the monitor thread.  refresh_devices() is called on each poll so newly
+    // connected hardware is visible without tearing down and re-creating the
+    // underlying session (which on macOS 15 Sequoia+ re-triggers the Accessories
+    // privacy-permission check and temporarily hides the device).
+    //
+    // Exception: after a device that was previously open is lost (inner loop exits),
+    // we recreate HidApi once — a replug creates a new USB attachment and the
+    // existing IOHIDManager session won't detect it via refresh_devices alone.
+    let mut api = match HidApi::new() {
+        Ok(a) => a,
+        Err(e) => {
+            warn!("Scale monitor: HidApi::new() failed: {e} — exiting monitor");
+            return;
+        }
+    };
+
     loop {
         if stop.load(Ordering::Relaxed) {
             info!("Scale monitor: stop flag set, exiting");
             return;
         }
 
-        let api = match HidApi::new() {
-            Ok(a) => a,
-            Err(e) => {
-                warn!("Scale monitor: HidApi::new() failed: {e} — retrying");
-                thread::sleep(reconnect_poll_interval);
-                continue;
-            }
-        };
+        // Refresh the device enumeration list so newly connected hardware is
+        // visible.  This reuses the existing IOHIDManager session.
+        if let Err(e) = api.refresh_devices() {
+            warn!("Scale monitor: refresh_devices() failed: {e} — retrying");
+            thread::sleep(reconnect_poll_interval);
+            continue;
+        }
 
         let conn = match ScaleConnection::open_first(&api) {
             Ok(c) => c,
@@ -226,6 +247,10 @@ pub fn start_monitor(
 
         info!("Scale monitor: device lost, reconnecting");
         thread::sleep(reconnect_poll_interval);
+        match HidApi::new() {
+            Ok(new_api) => api = new_api,
+            Err(e) => warn!("Scale monitor: HidApi::new() failed after device loss: {e}"),
+        }
     }
 }
 

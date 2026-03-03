@@ -74,6 +74,10 @@ pub struct AppState {
     /// Authentication token (if authenticated)
     pub auth_token: RwLock<Option<String>>,
 
+    /// Unix timestamp (seconds) when the current token was issued or last refreshed.
+    /// Used to proactively refresh before the JWT exp claim is hit.
+    pub token_issued_at: RwLock<Option<u64>>,
+
     /// Application configuration
     pub config: RwLock<AppConfig>,
 
@@ -104,6 +108,7 @@ impl AppState {
             connection,
             connection_status: RwLock::new(ConnectionStatus::default()),
             auth_token: RwLock::new(None),
+            token_issued_at: RwLock::new(None),
             config: RwLock::new(config),
             printer_monitor: PrinterMonitor::new(Arc::clone(&backend), poll_interval),
             printer_backend: backend,
@@ -124,15 +129,53 @@ impl AppState {
         self.connection_status.read().await.clone()
     }
 
-    /// Set the authentication token.
+    /// Set the authentication token and record when it was issued.
     pub async fn set_auth_token(&self, token: Option<String>) {
-        let mut current = self.auth_token.write().await;
-        *current = token;
+        let has_token = token.is_some();
+        {
+            let mut current = self.auth_token.write().await;
+            *current = token;
+        }
+        let mut issued = self.token_issued_at.write().await;
+        *issued = if has_token {
+            Some(std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0))
+        } else {
+            None
+        };
     }
 
     /// Get the authentication token.
     pub async fn get_auth_token(&self) -> Option<String> {
         self.auth_token.read().await.clone()
+    }
+
+    /// Seconds since the current token was issued (or refreshed). None if no token.
+    pub async fn token_age_secs(&self) -> Option<u64> {
+        let issued = *self.token_issued_at.read().await;
+        issued.map(|t| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs().saturating_sub(t))
+                .unwrap_or(0)
+        })
+    }
+
+    /// Get the auth service base URL from config.
+    pub async fn get_auth_base_url(&self) -> String {
+        self.config.read().await.auth_base_url.clone()
+    }
+
+    /// Returns true if the token is past 80% of its expected TTL and should be refreshed proactively.
+    pub async fn should_proactive_refresh(&self) -> bool {
+        let token_ttl_secs = self.config.read().await.token_ttl_secs;
+        let threshold = (token_ttl_secs as f64 * 0.8) as u64;
+        match self.token_age_secs().await {
+            Some(age) => age >= threshold,
+            None => false,
+        }
     }
 
     /// Get the WebSocket URL from config.

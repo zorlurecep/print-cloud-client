@@ -1,8 +1,29 @@
 use chrono::{DateTime, Utc};
 use tokio::sync::oneshot;
 
+/// USB Vendor ID assigned to DYMO by the USB-IF.  Identical for every DYMO
+/// USB device regardless of model.
 pub const DYMO_VID: u16 = 0x0922;
-pub const DYMO_PID: u16 = 0x8009;
+
+/// USB HID Usage Page for Weighing Devices (USB HID Usage Tables §4, page 0x8D).
+///
+/// Every HID-compliant scale — including all DYMO M-series, S-series and postal
+/// scales — reports its primary interface on this usage page.  Matching by VID +
+/// usage page is the preferred strategy, but `hidapi` on macOS can return
+/// `usage_page = 0` for Full Speed devices on certain hub configurations because
+/// `IOHIDManager` populates `kIOHIDPrimaryUsagePageKey` lazily.  In that case
+/// the code falls back to `KNOWN_SCALE_PIDS`.
+pub const WEIGHING_USAGE_PAGE: u16 = 0x8D;
+
+/// Fallback PID allowlist used only when `hidapi` reports `usage_page = 0`.
+///
+/// Extend this list as new DYMO scale models are released.
+pub const KNOWN_SCALE_PIDS: &[u16] = &[
+    0x8003, // M10 / 10 lb postal scale
+    0x8004, // S100
+    0x8005, // 10W postal
+    0x8009, // M25 / 25 lb
+];
 
 #[derive(Debug, Clone)]
 pub struct ScaleInfo {

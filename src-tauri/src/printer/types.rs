@@ -45,7 +45,12 @@ pub struct PrinterInfo {
     pub name: String,
     pub is_default: bool,
     pub state: PrinterState,
+    /// Short human-readable summary of the current state (e.g. "Ready", "toner-low").
     pub state_message: String,
+    /// Machine-readable reason tokens from the IPP `printer-state-reasons` attribute
+    /// (macOS/CUPS) or mapped from Windows `PRINTER_STATUS_*` flags.
+    /// Examples: `["toner-low"]`, `["media-jam", "door-open"]`, `[]` when none.
+    pub state_reasons: Vec<String>,
     pub is_accepting_jobs: bool,
     pub make_and_model: String,
     pub device_uri: String,
@@ -107,11 +112,30 @@ impl PrinterInfo {
             || device_uri.starts_with("file://")
             || device_uri.starts_with("parallel://");
 
+        // `printer-state-reasons` is a space- or comma-separated list of IPP
+        // reason tokens.  CUPS sometimes uses spaces, sometimes commas.  The
+        // special value "none" means no abnormal conditions.
+        let state_reasons: Vec<String> = options
+            .get("printer-state-reasons")
+            .map(|s| {
+                if s == "none" {
+                    vec![]
+                } else {
+                    s.split([',', ' '])
+                        .map(str::trim)
+                        .filter(|r| !r.is_empty() && *r != "none")
+                        .map(str::to_owned)
+                        .collect()
+                }
+            })
+            .unwrap_or_default();
+
         Self {
             name,
             is_default,
             state,
             state_message,
+            state_reasons,
             is_accepting_jobs,
             make_and_model,
             device_uri,
@@ -147,6 +171,7 @@ mod tests {
             is_default: false,
             state: PrinterState::Idle,
             state_message: String::new(),
+            state_reasons: vec![],
             is_accepting_jobs: true,
             make_and_model: String::new(),
             device_uri: String::new(),

@@ -66,20 +66,29 @@ pub async fn handle_auth_result(
 
         let state = app.state::<AppState>();
 
-        let scale_connected = state.scale.read().await.connected;
+        // Mark connection as fully authenticated so the printer monitor
+        // can send automatic updates via send_printer_list_to_cloud.
+        state
+            .set_connection_status(crate::state::ConnectionStatus::Connected)
+            .await;
+
+        let (scale_connected, scale_streaming, scale_stream_id) = {
+            let s = state.scale.read().await;
+            (s.connected, s.streaming, s.stream_id.clone())
+        };
         let scale_msg = OutgoingMessage::ScaleStatus {
             payload: ScaleConnectionState {
                 connected: scale_connected,
-                streaming: false,
-                stream_id: None,
+                streaming: scale_streaming,
+                stream_id: scale_stream_id,
             },
         };
         if let Err(e) = state.connection.send_message(scale_msg.to_json()).await {
             warn!("[WS →] Failed to send scale_status after auth: {}", e);
         } else {
             info!(
-                "[WS →] Sent scale_status after auth | connected={}",
-                scale_connected
+                "[WS →] Sent scale_status after auth | connected={} streaming={}",
+                scale_connected, scale_streaming
             );
         }
 
@@ -87,18 +96,45 @@ pub async fn handle_auth_result(
             warn!("[WS →] Failed to send printer_list after auth: {}", e);
         }
     } else {
-        error!("[WS ←] Authentication FAILED | message: \"{}\"", msg);
-        let _ = app.emit(
-            "auth-result",
-            serde_json::json!({ "success": false, "message": msg }),
-        );
+        let error_code = payload
+            .and_then(|p| p.get("error"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
 
-        // Clear the stored token and disconnect intentionally so the reconnect
-        // loop does not retry with the same rejected token.
-        let state = app.state::<AppState>();
-        state.set_auth_token(None).await;
-        if let Err(e) = state.connection.disconnect(app).await {
-            warn!("[WS] Failed to disconnect after auth failure: {}", e);
+        if error_code == "token_expired" {
+            warn!("[WS ←] Authentication failed: token expired — attempting refresh");
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if crate::api::token_refresh::refresh_token(&app_clone).await {
+                    // New token is stored — the server will close this connection
+                    // after the auth failure, which triggers the reconnect loop.
+                    // The reconnect loop will re-authenticate with the new token.
+                    info!("[TOKEN-REFRESH] Token refreshed — reconnect will re-authenticate");
+                } else {
+                    // Refresh denied (user revoked) — clear token and stop reconnecting.
+                    let state = app_clone.state::<AppState>();
+                    if state.get_auth_token().await.is_none() {
+                        warn!("[TOKEN-REFRESH] No token after refresh failure — disconnecting");
+                        if let Err(e) = state.connection.disconnect(&app_clone).await {
+                            warn!("[WS] Failed to disconnect after refresh failure: {}", e);
+                        }
+                    }
+                }
+            });
+        } else {
+            error!("[WS ←] Authentication FAILED | error: \"{}\" | message: \"{}\"", error_code, msg);
+            let _ = app.emit(
+                "auth-result",
+                serde_json::json!({ "success": false, "message": msg }),
+            );
+
+            // Clear the stored token and disconnect intentionally so the reconnect
+            // loop does not retry with the same rejected token.
+            let state = app.state::<AppState>();
+            state.set_auth_token(None).await;
+            if let Err(e) = state.connection.disconnect(app).await {
+                warn!("[WS] Failed to disconnect after auth failure: {}", e);
+            }
         }
     }
     Ok(())

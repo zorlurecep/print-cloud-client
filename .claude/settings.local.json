@@ -28,7 +28,8 @@
       "Bash(/bin/rm:*)",
       "Bash(cd /Users/roza/repos/print-cloud-client/src-tauri && cargo test 2>&1)",
       "Bash(cargo test:*)",
-      "Bash(sort:*)"
+      "Bash(sort:*)",
+      "Bash(git rebase:*)"
     ]
   }
 }
