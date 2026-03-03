@@ -9,7 +9,7 @@ use std::path::Path;
 use tracing::{debug, error, info, trace, warn};
 use windows::core::PCWSTR;
 use windows::Win32::{
-    Foundation::*,
+
     Graphics::{Gdi::*, Printing::*},
     Storage::Xps::*,
 };
@@ -174,7 +174,7 @@ impl WindowsBackend {
                 trace!(
                     "[Windows] Found printer: {} (status: {}, driver: {})",
                     name,
-                    message,
+                    state_message,
                     driver
                 );
 
@@ -387,7 +387,7 @@ impl PrinterOperations for WindowsBackend {
                 let bmp_height = bitmap.height() as i32;
                 let pixels = bitmap.as_rgba_bytes();
 
-                let mut bmi = BITMAPINFO {
+                let bmi = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
                         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                         biWidth: bmp_width,
