@@ -24,7 +24,7 @@
 //! for that type — the signing envelope stays the same.
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::{trace, warn};
@@ -152,34 +152,100 @@ pub fn sign_message(
 }
 
 // ---------------------------------------------------------------------------
-// Incoming message verification (Phase 2 activation point)
+// PCS compiled-in verifying key
+// ---------------------------------------------------------------------------
+
+/// Base64-encoded Ed25519 public key for the Print Cloud Service.
+///
+/// This key is compiled into the binary and is used to verify all messages
+/// received from PCS over the WebSocket. Rotate by rebuilding with a new key.
+const PCS_ED25519_PUBLIC_KEY_B64: &str = "Q3GxkHXVA8fmo/xp9F3tnaAqrerW/atUwVlkzOpfaYk=";
+
+/// Load and decode the PCS verifying key once.
+fn pcs_verifying_key() -> Result<VerifyingKey, String> {
+    let bytes = BASE64
+        .decode(PCS_ED25519_PUBLIC_KEY_B64)
+        .map_err(|e| format!("PCS public key base64 decode failed: {}", e))?;
+    let arr: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| "PCS public key must be 32 bytes".to_string())?;
+    VerifyingKey::from_bytes(&arr).map_err(|e| format!("Invalid PCS verifying key: {}", e))
+}
+
+// ---------------------------------------------------------------------------
+// Incoming message verification
 // ---------------------------------------------------------------------------
 
 /// Verify the Ed25519 signature on an incoming message from PCS.
 ///
-/// **Phase 1 status:** PCS does not sign outbound messages yet.  This function
-/// logs a `debug` when no signature is present (expected) and a `warn` when a
-/// signature is present but cannot be verified (should not happen).
-///
-/// In Phase 2, when PCS starts signing, change the missing-signature branch to
-/// return `Err(...)` and pass in the actual bundled PCS verifying key.
+/// Enforces:
+/// - Presence of a `sig` field with `v=1, alg="ed25519"`.
+/// - ±30 second timestamp window (replay protection).
+/// - Valid Ed25519 signature against the compiled-in PCS public key.
 pub fn verify_incoming(raw_json: &serde_json::Value) -> Result<(), String> {
-    let sig_field = raw_json.get("sig");
+    let sig_obj = match raw_json.get("sig") {
+        Some(s) => s,
+        None => {
+            return Err("missing 'sig' field".to_string());
+        }
+    };
 
-    if sig_field.is_none() {
-        // Expected in Phase 1 — PCS does not sign yet.
-        trace!(
-            "[CRYPTO] Incoming message has no signature \
-             (expected until Phase 2 — PCS signing not yet active)"
-        );
-        return Ok(());
+    let v = sig_obj.get("v").and_then(|v| v.as_u64()).unwrap_or(0);
+    let alg = sig_obj.get("alg").and_then(|v| v.as_str()).unwrap_or("");
+    let val = sig_obj.get("val").and_then(|v| v.as_str()).unwrap_or("");
+
+    if v != 1 || alg != "ed25519" || val.is_empty() {
+        return Err(format!("invalid sig header: v={v} alg={alg}"));
     }
 
-    // Signature present but we have no PCS verifying key yet — log and accept.
-    // Phase 2: replace this block with actual verification against the bundled key.
-    warn!(
-        "[CRYPTO] Incoming message has an unexpected 'sig' field — \
-         Phase 2 verification is not yet active. Accepting message."
+    // Extract envelope fields needed for signing input reconstruction.
+    let id = raw_json.get("id").and_then(|v| v.as_str()).unwrap_or("");
+    let msg_type = raw_json.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    let timestamp_raw = raw_json
+        .get("timestamp")
+        .map(|v| match v {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Number(n) => n.to_string(),
+            other => other.to_string(),
+        })
+        .unwrap_or_default();
+
+    // Replay protection: parse ISO 8601 timestamp, enforce ±30 s window.
+    let msg_time = chrono::DateTime::parse_from_rfc3339(&timestamp_raw)
+        .map(|dt| dt.timestamp_millis())
+        .map_err(|e| format!("bad timestamp '{}': {}", timestamp_raw, e))?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let delta_ms = (now_ms - msg_time).abs();
+    if delta_ms > 30_000 {
+        return Err(format!("timestamp out of window (delta={}ms)", delta_ms));
+    }
+
+    // Reconstruct signing input.
+    let payload = raw_json.get("payload").cloned().unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let payload_json = serde_json::to_string(&payload).unwrap_or_default();
+    let payload_hash = BASE64.encode(Sha256::digest(payload_json.as_bytes()));
+    let signing_input = format!("{}|{}|{}|{}", id, msg_type, timestamp_raw, payload_hash);
+
+    // Decode signature and public key.
+    let sig_bytes = BASE64
+        .decode(val)
+        .map_err(|e| format!("sig base64 decode failed: {}", e))?;
+    let sig_arr: [u8; 64] = sig_bytes
+        .try_into()
+        .map_err(|_| "signature must be 64 bytes".to_string())?;
+    let signature = ed25519_dalek::Signature::from_bytes(&sig_arr);
+
+    let verifying_key = pcs_verifying_key()?;
+    verifying_key
+        .verify(signing_input.as_bytes(), &signature)
+        .map_err(|e| format!("Ed25519 verify failed: {}", e))?;
+
+    trace!(
+        "[CRYPTO] Incoming PCS message verified | type=\"{}\" id={}",
+        msg_type, id
     );
     Ok(())
 }

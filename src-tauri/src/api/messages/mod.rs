@@ -16,10 +16,10 @@ use tauri::{AppHandle, Manager};
 use tracing::{debug, info, trace, warn};
 
 pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
-    // Verify the incoming message signature (Phase 1: logs only; Phase 2: enforced).
+    // Verify the Ed25519 signature from PCS (enforced — messages without a valid signature are rejected).
     if let Err(e) = crate::crypto::signing::verify_incoming(&message) {
-        warn!("[CRYPTO] Incoming message signature invalid: {}", e);
-        // In Phase 2, return Err here to reject the message entirely.
+        warn!("[CRYPTO] Incoming message signature invalid — dropping: {}", e);
+        return Err(format!("signature verification failed: {}", e));
     }
 
     let msg_type = message
