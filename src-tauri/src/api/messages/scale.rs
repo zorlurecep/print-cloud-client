@@ -38,11 +38,7 @@ pub async fn handle_scale_read_request(
                 },
                 request_id,
             };
-            return state
-                .connection
-                .send_message(msg.to_json())
-                .await
-                .map(|_| ());
+            return state.send_signed_message(msg).await;
         }
         if s.pending_read.is_some() {
             warn!("[WS] scale_read_request: READ_ALREADY_PENDING");
@@ -54,11 +50,7 @@ pub async fn handle_scale_read_request(
                 },
                 request_id,
             };
-            return state
-                .connection
-                .send_message(msg.to_json())
-                .await
-                .map(|_| ());
+            return state.send_signed_message(msg).await;
         }
     }
 
@@ -77,11 +69,7 @@ pub async fn handle_scale_read_request(
                 request_id,
                 stream_id: None,
             };
-            state
-                .connection
-                .send_message(msg.to_json())
-                .await
-                .map(|_| ())
+            state.send_signed_message(msg).await
         }
         _ => {
             state.scale.write().await.pending_read = None;
@@ -97,11 +85,7 @@ pub async fn handle_scale_read_request(
                 },
                 request_id,
             };
-            state
-                .connection
-                .send_message(msg.to_json())
-                .await
-                .map(|_| ())
+            state.send_signed_message(msg).await
         }
     }
 }
@@ -147,6 +131,7 @@ pub async fn handle_scale_stream_start(
     );
 
     let connection = state.connection.clone();
+    let key_pair = std::sync::Arc::clone(&state.device_key_pair);
     let scale_state = Arc::clone(&state.scale);
     let sid = stream_id.clone();
     tauri::async_runtime::spawn(async move {
@@ -160,7 +145,9 @@ pub async fn handle_scale_stream_start(
                 request_id: None,
                 stream_id: Some(sid.clone()),
             };
-            if let Err(e) = connection.send_message(msg.to_json()).await {
+            let signed =
+                crate::crypto::signing::sign_outgoing(&msg, &key_pair.ed25519_signing_key);
+            if let Err(e) = connection.send_message(signed).await {
                 warn!(
                     "[WS →] scale_reading forward failed (stream_id={}): {}",
                     sid, e

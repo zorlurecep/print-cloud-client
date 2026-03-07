@@ -11,6 +11,8 @@
 //! On failure (revoked user, network error, etc.) the stored token is cleared
 //! and an "auth-required" event is emitted so the frontend can prompt re-login.
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use ed25519_dalek::Signer;
 use tauri::{AppHandle, Emitter, Manager};
 use tracing::{error, info, warn};
 
@@ -40,6 +42,22 @@ pub async fn refresh_token(app: &AppHandle) -> bool {
 
     info!("[TOKEN-REFRESH] Requesting new token | url={}", refresh_url);
 
+    // Sign the refresh request body so ATS can verify it came from this device.
+    // Signing input: "{token}|{machineId}|{timestamp_ms}"
+    let timestamp_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let signing_input = format!("{}|{}|{}", old_token, machine_id, timestamp_ms);
+    let signature = {
+        let key = &state.device_key_pair.ed25519_signing_key;
+        BASE64.encode(key.sign(signing_input.as_bytes()).to_bytes())
+    };
+    info!(
+        "[TOKEN-REFRESH] Request signed | machineId={} timestamp={}",
+        machine_id, timestamp_ms
+    );
+
     let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build() {
         Ok(c) => c,
         Err(e) => {
@@ -51,8 +69,10 @@ pub async fn refresh_token(app: &AppHandle) -> bool {
     let response = client
         .post(&refresh_url)
         .json(&serde_json::json!({
-            "token": old_token,
-            "machineId": machine_id,
+            "token":       old_token,
+            "machineId":   machine_id,
+            "timestamp":   timestamp_ms,
+            "sig":         signature,
         }))
         .send()
         .await;

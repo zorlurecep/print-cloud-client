@@ -155,8 +155,9 @@ impl Connection for WebSocketConnection {
             }
         });
 
-        // Spawn a heartbeat task — first tick after one full interval, then every interval
-        let ws_sender_heartbeat = self.sender.clone();
+        // Spawn a heartbeat task — first tick after one full interval, then every interval.
+        // Uses send_signed_message so heartbeats are signed like every other outbound message.
+        let heartbeat_app = app.clone();
         let heartbeat_secs = self.heartbeat_interval_secs;
         let gen_flag = self.heartbeat_generation.clone();
         tauri::async_runtime::spawn(async move {
@@ -170,23 +171,19 @@ impl Connection for WebSocketConnection {
                     debug!("[WS] Heartbeat task superseded by newer connection, exiting");
                     break;
                 }
-                let mut sender_guard = ws_sender_heartbeat.lock().await;
-                if let Some(ref mut sender) = *sender_guard {
-                    let heartbeat_msg = crate::protocol::OutgoingMessage::Heartbeat.to_json();
-                    info!("[WS →] Sending heartbeat");
-                    match sender.send(Message::Text(heartbeat_msg)).await {
-                        Ok(_) => {
-                            debug!("[WS →] Heartbeat sent successfully");
-                        }
-                        Err(e) => {
-                            error!("[WS →] Failed to send heartbeat: {}", e);
-                            *sender_guard = None;
-                            break;
-                        }
+                let state = heartbeat_app.state::<crate::state::AppState>();
+                info!("[WS →] Sending heartbeat");
+                match state
+                    .send_signed_message(crate::protocol::OutgoingMessage::Heartbeat)
+                    .await
+                {
+                    Ok(_) => {
+                        debug!("[WS →] Heartbeat sent successfully");
                     }
-                } else {
-                    // Connection closed, exit heartbeat loop
-                    break;
+                    Err(e) => {
+                        error!("[WS →] Failed to send heartbeat: {}", e);
+                        break;
+                    }
                 }
             }
         });

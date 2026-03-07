@@ -243,14 +243,10 @@ pub async fn handle_file_transfer_end(
             status: status.to_string(),
         },
     };
-    state
-        .connection
-        .send_message(ack.to_json())
-        .await
-        .map_err(|e| {
-            error!("[TRANSFER] Failed to send ACK: {}", e);
-            e
-        })?;
+    state.send_signed_message(ack).await.map_err(|e| {
+        error!("[TRANSFER] Failed to send ACK: {}", e);
+        e
+    })?;
 
     info!(
         "[TRANSFER] ACK sent | transferId={} status={}",

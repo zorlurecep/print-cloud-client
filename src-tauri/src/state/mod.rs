@@ -12,7 +12,9 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::api::transfer::ActiveTransfer;
 use crate::connection::Connection;
+use crate::crypto::keys::DeviceKeyPair;
 use crate::printer::{PrinterBackend, PrinterMonitor};
+use crate::protocol::OutgoingMessage;
 use crate::scale::types::ScaleState;
 
 /// Shared token store for the auth bridge server.
@@ -95,11 +97,19 @@ pub struct AppState {
 
     /// Token store shared with the auth bridge server (started once at app init).
     pub auth_bridge_token: AuthBridgeTokenStore,
+
+    /// Device asymmetric key pair — Ed25519 for signing, X25519 for decryption.
+    /// Generated once on first run and persisted in the OS keychain.
+    pub device_key_pair: Arc<DeviceKeyPair>,
 }
 
 impl AppState {
     /// Create a new AppState with custom configuration.
-    pub fn with_config(connection: Arc<dyn Connection>, config: AppConfig) -> Self {
+    pub fn with_config(
+        connection: Arc<dyn Connection>,
+        config: AppConfig,
+        device_key_pair: DeviceKeyPair,
+    ) -> Self {
         let backend = crate::printer::create_backend();
 
         let poll_interval = std::time::Duration::from_secs(config.printer_monitor_interval_secs);
@@ -115,6 +125,7 @@ impl AppState {
             scale: Arc::new(RwLock::new(ScaleState::default())),
             active_transfer: Arc::new(Mutex::new(None)),
             auth_bridge_token: Arc::new(Mutex::new(None)),
+            device_key_pair: Arc::new(device_key_pair),
         }
     }
 
@@ -186,5 +197,20 @@ impl AppState {
     /// Get the auth URL from config.
     pub async fn get_auth_url(&self) -> String {
         self.config.read().await.auth_url()
+    }
+
+    /// Sign `msg` with the device Ed25519 key and send it over the WebSocket.
+    ///
+    /// This is the **only** method that should be used to send outbound messages.
+    /// It wraps the message in a [`crate::crypto::signing::SignedMessage`] envelope
+    /// before handing the JSON string to the transport layer.
+    ///
+    /// To add payload encryption for a specific message type in the future,
+    /// encrypt the payload inside [`crate::crypto::signing::sign_outgoing`] before
+    /// the signature is computed — no call-site changes required.
+    pub async fn send_signed_message(&self, msg: OutgoingMessage) -> Result<(), String> {
+        let json =
+            crate::crypto::signing::sign_outgoing(&msg, &self.device_key_pair.ed25519_signing_key);
+        self.connection.send_message(json).await.map(|_| ())
     }
 }

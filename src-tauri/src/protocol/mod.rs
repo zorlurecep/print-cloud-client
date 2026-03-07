@@ -24,12 +24,20 @@ use crate::printer::PrinterInfo;
 // ---------------------------------------------------------------------------
 
 /// Authentication payload sent on connect.
+///
+/// Includes the device's Ed25519 and X25519 public keys so PCS can:
+/// - Store and verify subsequent message signatures (Phase 2).
+/// - Encrypt sensitive payloads (print job content) back to this device (Phase 3).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthPayload {
     pub token: String,
     pub device_name: String,
     pub machine_id: String,
+    /// Base64-encoded Ed25519 verifying (public) key — 32 bytes.
+    pub ed25519_public_key: String,
+    /// Base64-encoded X25519 public key — 32 bytes.
+    pub x25519_public_key: String,
 }
 
 /// Printer list payload.

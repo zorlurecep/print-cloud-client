@@ -10,6 +10,7 @@
 
 pub mod api;
 pub mod connection;
+pub mod crypto;
 pub mod errors;
 pub mod printer;
 pub mod protocol;
@@ -163,8 +164,29 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
                 config.ws_url(),
                 config.auth_url()
             );
+
+            // Resolve the app data directory — used for machine_id, key file, and logs.
+            let data_dir = app.path().app_data_dir().map_err(|e| {
+                error!("[CRYPTO] FATAL: could not resolve app data directory: {}", e);
+                Box::<dyn std::error::Error>::from(e.to_string())
+            })?;
+
+            // Load or create the stable machine UUID (used both as device identity
+            // and as the binding key for the encrypted device_keys.dat file).
+            let machine_id = crate::connection::commands::read_or_create_machine_id(&data_dir);
+            info!("[CRYPTO] machine_id={}", machine_id);
+
+            // Load or generate the device Ed25519/X25519 key pair from the encrypted
+            // key file in the app data directory. This is a hard requirement — if key
+            // initialisation fails the app cannot operate securely and we abort startup.
+            let device_key_pair =
+                crypto::keys::load_or_generate(&data_dir, &machine_id).map_err(|e| {
+                    error!("[CRYPTO] FATAL: could not initialise device key pair: {}", e);
+                    Box::<dyn std::error::Error>::from(e)
+                })?;
+
             let ws_connection = Arc::new(WebSocketConnection::new(config.heartbeat_interval_secs));
-            app.manage(AppState::with_config(ws_connection, config));
+            app.manage(AppState::with_config(ws_connection, config, device_key_pair));
 
             // Start the printer monitor.
             // Passes the AppHandle so state changes are propagated to the
