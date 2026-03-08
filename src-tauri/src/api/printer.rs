@@ -28,7 +28,7 @@ pub async fn send_printers_to_cloud(state: State<'_, AppState>) -> Result<String
     let msg = OutgoingMessage::PrinterList {
         payload: PrinterListPayload { printers },
     };
-    state.connection.send_message(msg.to_json()).await?;
+    state.send_signed_message(msg).await?;
     Ok(format!("Sent {} printers to cloud", count))
 }
 

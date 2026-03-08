@@ -60,8 +60,8 @@ pub struct SignedMessage {
     pub msg_type: String,
     /// Message payload — same JSON object that was previously the top-level payload.
     pub payload: serde_json::Value,
-    /// Unix timestamp in milliseconds when this message was signed.
-    pub timestamp: u64,
+    /// ISO 8601 timestamp when this message was signed.
+    pub timestamp: String,
     /// Detached Ed25519 signature over `id|type|timestamp|base64(sha256(payload))`.
     pub sig: MessageSignature,
 }
@@ -70,6 +70,52 @@ impl SignedMessage {
     /// Serialize to the WebSocket wire format.
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("SignedMessage serialisation is infallible")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Canonical JSON serialisation
+// ---------------------------------------------------------------------------
+
+/// Produce a canonical JSON string that matches JavaScript's `JSON.stringify` output.
+///
+/// Rules (mirror PCS `canonicalJSON` in crypto.service.ts):
+/// - Object keys sorted alphabetically at every nesting level.
+/// - Float numbers that are whole values (e.g. `0.0`, `1.0`) are serialised
+///   without a decimal point (`"0"`, `"1"`), matching JS `JSON.stringify` behaviour.
+///   serde_json would otherwise emit `"0.0"`, producing a different hash.
+fn canonical_json(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            let pairs: Vec<String> = keys
+                .iter()
+                .map(|k| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(k).unwrap(),
+                        canonical_json(&map[*k])
+                    )
+                })
+                .collect();
+            format!("{{{}}}", pairs.join(","))
+        }
+        serde_json::Value::Array(arr) => {
+            let items: Vec<String> = arr.iter().map(canonical_json).collect();
+            format!("[{}]", items.join(","))
+        }
+        serde_json::Value::Number(n) => {
+            // Normalise whole-number floats to integer form ("0" not "0.0")
+            // so the hash matches JavaScript's JSON.stringify output.
+            if let Some(f) = n.as_f64() {
+                if f.fract() == 0.0 && f.is_finite() {
+                    return format!("{}", f as i64);
+                }
+            }
+            n.to_string()
+        }
+        other => serde_json::to_string(other).unwrap(),
     }
 }
 
@@ -87,7 +133,7 @@ impl SignedMessage {
 /// encrypt the payload here before passing it to [`sign_message`].
 pub fn sign_outgoing(msg: &OutgoingMessage, signing_key: &SigningKey) -> String {
     // Serialise to a generic Value so we can split type from payload.
-    let value =
+    let mut value =
         serde_json::to_value(msg).expect("OutgoingMessage serialisation is infallible");
 
     let msg_type = value
@@ -102,7 +148,32 @@ pub fn sign_outgoing(msg: &OutgoingMessage, signing_key: &SigningKey) -> String 
         .cloned()
         .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
 
-    sign_message(&msg_type, payload, signing_key).to_json()
+    // Collect any extra envelope-level fields beyond "type" and "payload"
+    // (e.g. request_id, stream_id on ScaleReading).  These are not signed but
+    // are passed through so PCS can read them for correlation.
+    let extras: Vec<(String, serde_json::Value)> = if let serde_json::Value::Object(ref mut map) = value {
+        map.remove("type");
+        map.remove("payload");
+        map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    } else {
+        vec![]
+    };
+
+    let signed = sign_message(&msg_type, payload, signing_key);
+
+    if extras.is_empty() {
+        return signed.to_json();
+    }
+
+    // Merge extra fields into the signed envelope JSON.
+    let mut envelope = serde_json::to_value(&signed)
+        .expect("SignedMessage serialisation is infallible");
+    if let serde_json::Value::Object(ref mut map) = envelope {
+        for (k, v) in extras {
+            map.insert(k, v);
+        }
+    }
+    serde_json::to_string(&envelope).expect("envelope serialisation is infallible")
 }
 
 /// Build and sign a [`SignedMessage`] from raw parts.
@@ -115,14 +186,12 @@ pub fn sign_message(
     signing_key: &SigningKey,
 ) -> SignedMessage {
     let id = Uuid::new_v4().to_string();
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
-    // Canonical payload JSON — deterministic because serde_json preserves insertion order.
-    let payload_json =
-        serde_json::to_string(&payload).expect("payload serialisation is infallible");
+    // Canonical payload JSON — keys sorted alphabetically (BTreeMap), floats normalised
+    // to match JavaScript's JSON.stringify behaviour (whole-number floats → integer form,
+    // e.g. 0.0 → "0" not "0.0").  PCS verifies using the same canonical serialisation.
+    let payload_json = canonical_json(&payload);
 
     // SHA-256 of payload JSON, then Base64-encoded.
     let payload_hash = BASE64.encode(Sha256::digest(payload_json.as_bytes()));
@@ -203,12 +272,9 @@ pub fn verify_incoming(raw_json: &serde_json::Value) -> Result<(), String> {
     let msg_type = raw_json.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let timestamp_raw = raw_json
         .get("timestamp")
-        .map(|v| match v {
-            serde_json::Value::String(s) => s.clone(),
-            serde_json::Value::Number(n) => n.to_string(),
-            other => other.to_string(),
-        })
-        .unwrap_or_default();
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
 
     // Replay protection: parse ISO 8601 timestamp, enforce ±30 s window.
     let msg_time = chrono::DateTime::parse_from_rfc3339(&timestamp_raw)
@@ -248,4 +314,27 @@ pub fn verify_incoming(raw_json: &serde_json::Value) -> Result<(), String> {
         msg_type, id
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod canonical_json_tests {
+    use super::canonical_json;
+
+    #[test]
+    fn whole_float_serializes_as_integer() {
+        let v = serde_json::json!({"weight": 0.0_f64, "unit": "g"});
+        assert_eq!(canonical_json(&v), r#"{"unit":"g","weight":0}"#);
+    }
+
+    #[test]
+    fn fractional_float_keeps_decimal() {
+        let v = serde_json::json!({"weight": 150.5_f64});
+        assert_eq!(canonical_json(&v), r#"{"weight":150.5}"#);
+    }
+
+    #[test]
+    fn keys_sorted_alphabetically() {
+        let v = serde_json::json!({"z": 1, "a": 2, "m": 3});
+        assert_eq!(canonical_json(&v), r#"{"a":2,"m":3,"z":1}"#);
+    }
 }
