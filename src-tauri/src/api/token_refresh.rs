@@ -24,12 +24,13 @@ use crate::state::AppState;
 pub async fn refresh_token(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
 
-    let (old_token, machine_id, refresh_url) = {
+    let (old_token, machine_id, ed25519_public_key, refresh_url) = {
         let token = state.get_auth_token().await;
         let machine_id = crate::connection::commands::get_machine_id(app);
+        let ed25519_pub = state.device_key_pair.ed25519_public_key_b64.clone();
         let base = state.get_auth_base_url().await;
         let url = format!("{}/api/v1/auth/refresh-token", base.trim_end_matches('/'));
-        (token, machine_id, url)
+        (token, machine_id, ed25519_pub, url)
     };
 
     let old_token = match old_token {
@@ -69,10 +70,11 @@ pub async fn refresh_token(app: &AppHandle) -> bool {
     let response = client
         .post(&refresh_url)
         .json(&serde_json::json!({
-            "token":       old_token,
-            "machineId":   machine_id,
-            "timestamp":   timestamp_ms,
-            "sig":         signature,
+            "token":            old_token,
+            "machineId":        machine_id,
+            "timestamp":        timestamp_ms,
+            "sig":              signature,
+            "ed25519PublicKey": ed25519_public_key,
         }))
         .send()
         .await;
