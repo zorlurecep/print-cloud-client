@@ -16,18 +16,23 @@ pub async fn handle_welcome(app: &AppHandle, message: serde_json::Value) -> Resu
     if let Some(token) = state.get_auth_token().await {
         let device_name = crate::connection::commands::get_device_name();
         let machine_id = crate::connection::commands::get_machine_id(app);
+        let ed25519_public_key = state.device_key_pair.ed25519_public_key_b64.clone();
+        let x25519_public_key = state.device_key_pair.x25519_public_key_b64.clone();
         info!(
-            "[WS →] Sending auth | deviceName=\"{}\" | machineId=\"{}\"",
-            device_name, machine_id
+            "[WS →] Sending auth | deviceName=\"{}\" | machineId=\"{}\" \
+             | ed25519_pub={} | x25519_pub={}",
+            device_name, machine_id, ed25519_public_key, x25519_public_key
         );
         let msg = OutgoingMessage::Auth {
             payload: AuthPayload {
                 token,
                 device_name,
                 machine_id,
+                ed25519_public_key,
+                x25519_public_key,
             },
         };
-        state.connection.send_message(msg.to_json()).await?;
+        state.send_signed_message(msg).await?;
         state
             .set_connection_status(crate::state::ConnectionStatus::Authenticating)
             .await;
@@ -83,7 +88,7 @@ pub async fn handle_auth_result(
                 stream_id: scale_stream_id,
             },
         };
-        if let Err(e) = state.connection.send_message(scale_msg.to_json()).await {
+        if let Err(e) = state.send_signed_message(scale_msg).await {
             warn!("[WS →] Failed to send scale_status after auth: {}", e);
         } else {
             info!(

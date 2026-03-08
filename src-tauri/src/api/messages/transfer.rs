@@ -1,6 +1,7 @@
 pub use crate::api::file_ops::ContentProvider;
 
 use crate::api::transfer::ActiveTransfer;
+use crate::crypto::encryption::{EncryptionHeader, TransferDecryptor};
 use crate::protocol::{FileTransferAck, OutgoingMessage};
 use crate::state::AppState;
 use sha2::{Digest, Sha256};
@@ -18,9 +19,20 @@ pub async fn handle_binary_frame(app: &AppHandle, bytes: Vec<u8>) -> Result<(), 
     let mut guard = state.active_transfer.lock().await;
 
     if let Some(ref mut transfer) = *guard {
-        let chunk_len = bytes.len() as u64;
+        // Decrypt the frame if the transfer is encrypted, otherwise use raw bytes.
+        let data = if let Some(ref mut dec) = transfer.decryptor {
+            dec.decrypt_chunk(&bytes).map_err(|e| {
+                error!("[TRANSFER] Chunk decryption failed | transferId={} chunk={} err={}",
+                    transfer.transfer_id, dec.chunk_index, e);
+                e
+            })?
+        } else {
+            bytes
+        };
 
-        transfer.file.write_all(&bytes).await.map_err(|e| {
+        let chunk_len = data.len() as u64;
+
+        transfer.file.write_all(&data).await.map_err(|e| {
             error!(
                 "[TRANSFER] Write failed | transferId={} bytesWritten={} chunk={} err={}",
                 transfer.transfer_id, transfer.bytes_written, chunk_len, e
@@ -28,7 +40,8 @@ pub async fn handle_binary_frame(app: &AppHandle, bytes: Vec<u8>) -> Result<(), 
             format!("Write error: {}", e)
         })?;
 
-        transfer.hasher.update(&bytes);
+        // SHA-256 and bytes_written always track plaintext.
+        transfer.hasher.update(&data);
         transfer.bytes_written += chunk_len;
 
         const LOG_INTERVAL: u64 = 4 * 1024 * 1024;
@@ -99,6 +112,10 @@ pub async fn handle_file_transfer_start(
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
 
+    let enc_header: Option<EncryptionHeader> = payload
+        .and_then(|p| p.get("enc"))
+        .and_then(|v| serde_json::from_value(v.clone()).ok());
+
     let temp_path = std::env::temp_dir().join(format!("pcc_transfer_{}.pdf", transfer_id));
 
     let file = tokio::fs::File::create(&temp_path).await.map_err(|e| {
@@ -116,6 +133,24 @@ pub async fn handle_file_transfer_start(
 
     let state = app.state::<AppState>();
     let mut guard = state.active_transfer.lock().await;
+    // Derive the AES key from the enc header once now — ECDH + HKDF run here,
+    // not per-chunk. Each binary frame will be decrypted inline in handle_binary_frame.
+    let decryptor = if let Some(ref header) = enc_header {
+        let static_secret = &app.state::<AppState>().device_key_pair.x25519_static_secret;
+        match TransferDecryptor::new(header, static_secret) {
+            Ok(d) => {
+                info!("[TRANSFER] Encrypted transfer — decrypting chunks inline");
+                Some(d)
+            }
+            Err(e) => {
+                error!("[TRANSFER] Failed to initialise decryptor: {}", e);
+                return Err(e);
+            }
+        }
+    } else {
+        None
+    };
+
     *guard = Some(ActiveTransfer {
         transfer_id,
         job_id,
@@ -129,6 +164,7 @@ pub async fn handle_file_transfer_start(
         hasher: Sha256::new(),
         bytes_written: 0,
         all_bytes_written: Arc::new(Notify::new()),
+        decryptor,
     });
 
     Ok(())
@@ -219,6 +255,7 @@ pub async fn handle_file_transfer_end(
         .map_err(|e| format!("Flush failed: {}", e))?;
     drop(file);
 
+    // SHA-256 is always of the plaintext (decrypted inline per chunk).
     let actual_hash = format!("{:x}", hasher.finalize());
 
     info!(
@@ -243,14 +280,10 @@ pub async fn handle_file_transfer_end(
             status: status.to_string(),
         },
     };
-    state
-        .connection
-        .send_message(ack.to_json())
-        .await
-        .map_err(|e| {
-            error!("[TRANSFER] Failed to send ACK: {}", e);
-            e
-        })?;
+    state.send_signed_message(ack).await.map_err(|e| {
+        error!("[TRANSFER] Failed to send ACK: {}", e);
+        e
+    })?;
 
     info!(
         "[TRANSFER] ACK sent | transferId={} status={}",

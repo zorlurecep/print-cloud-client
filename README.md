@@ -1,11 +1,16 @@
-# Print Cloud Client
+# Print Cloud Client (PCC)
 
-Tauri-based desktop application for cloud-to-local hardware integration.
+Tauri desktop application that connects to Print Cloud Service (PCS) over WebSocket and relays print jobs to local printers and scale readings from USB scales.
+
+```
+Print Cloud Service ──► PCC (this app) ──► Local Printer
+                                      └──► USB Scale
+```
 
 ## Tech Stack
 
 - **Framework:** Tauri 2.x
-- **Backend:** Rust
+- **Backend:** Rust (tokio async runtime)
 - **Frontend:** React + TypeScript + Vite
 
 ## Project Structure
@@ -13,227 +18,124 @@ Tauri-based desktop application for cloud-to-local hardware integration.
 ```
 print-cloud-client/
 ├── src/                    # Frontend (React + TypeScript + Vite)
-│   ├── src/
-│   │   ├── main.tsx        # React entry point
-│   │   ├── App.tsx         # Main app component
-│   │   └── components/     # React components
-│   ├── package.json
-│   └── vite.config.ts
 ├── src-tauri/              # Rust backend
-│   ├── src/
-│   │   └── main.rs         # Tauri application
-│   ├── Cargo.toml
-│   └── tauri.conf.json
-├── scripts/                # Build and setup scripts
-│   ├── install-deps-linux.sh
-│   ├── install-deps-macos.sh
-│   ├── build-linux.sh
-│   └── build-macos.sh
-├── docker/                 # Docker configuration (Linux only)
-│   └── Dockerfile
-└── docker-compose.yml
+│   ├── resources/
+│   │   └── config.json     # Server URLs and runtime config (no recompile needed)
+│   └── src/
+│       ├── api/            # WS message handlers + file transfer
+│       ├── connection/     # WebSocket client + reconnect loop
+│       ├── crypto/         # Ed25519 signing, X25519 decryption, key management
+│       ├── printer/        # Platform print backends (macOS, Windows)
+│       ├── scale/          # Dymo scale driver + monitor
+│       ├── protocol/       # Message type definitions
+│       └── state/          # AppState + config
+└── scripts/                # Platform build/install scripts
 ```
 
----
+## Configuration
+
+Edit `src-tauri/resources/config.json` to point at your PCS instance — no recompile needed:
+
+```json
+{
+  "auth_base_url": "https://your-ats.example.com",
+  "ws_base_url": "wss://your-pcs.example.com",
+  "max_reconnect_attempts": 0,
+  "reconnect_delay_secs": 5,
+  "heartbeat_interval_secs": 300,
+  "connection_timeout_secs": 10,
+  "file_transfer_timeout_secs": 60,
+  "printer_monitor_interval_secs": 5,
+  "scale_reconnect_interval_ms": 5000,
+  "token_ttl_secs": 3600
+}
+```
+
+`token_ttl_secs` should match `TOKEN_EXPIRY_HOURS * 3600` on ATS. PCC proactively refreshes at 80% of this value.
 
 ## Quick Start
 
-### 1. Install Dependencies
-
-**macOS:**
-```bash
-./scripts/install-deps-macos.sh
-```
-
-**Linux (Ubuntu/Debian/Fedora/Arch):**
-```bash
-./scripts/install-deps-linux.sh
-```
-
-**Windows:**
-- Install [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with "Desktop development with C++"
-- Install [Node.js](https://nodejs.org/)
-- Install [Rust](https://rustup.rs/)
-- Install Tauri CLI: `cargo install tauri-cli`
-
-### 2. Build & Run
-
-**Full build:**
-```bash
-./scripts/build-macos.sh   # macOS
-./scripts/build-linux.sh   # Linux
-```
-
-**Development mode:**
-```bash
-# Install frontend dependencies first
-cd src && npm install && cd ..
-
-# Run in dev mode (hot reload)
-cd src-tauri && cargo tauri dev
-```
-
----
-
-## Manual Development Setup
-
-### Prerequisites
-
-| Tool | Version | Installation |
-|------|---------|--------------|
-| Rust | Latest stable | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` |
-| Node.js | 18+ | [nodejs.org](https://nodejs.org/) or package manager |
-| npm | 8+ | Comes with Node.js |
-| Tauri CLI | Latest | `cargo install tauri-cli` |
-
-### Platform-Specific Dependencies
-
-**macOS:**
-```bash
-xcode-select --install
-```
-
-**Linux (Ubuntu/Debian):**
-```bash
-sudo apt update
-sudo apt install -y \
-    build-essential \
-    libwebkit2gtk-4.1-dev \
-    libappindicator3-dev \
-    librsvg2-dev \
-    patchelf
-```
-
-**Linux (Fedora):**
-```bash
-sudo dnf install -y \
-    gcc gcc-c++ make \
-    webkit2gtk4.1-devel \
-    libappindicator-gtk3-devel \
-    librsvg2-devel \
-    patchelf
-```
-
-**Linux (Arch):**
-```bash
-sudo pacman -S base-devel webkit2gtk-4.1 libappindicator-gtk3 librsvg patchelf
-```
-
----
-
-## Individual Build Commands
-
-### Frontend (React + Vite)
+### Development
 
 ```bash
-# Navigate to frontend directory
-cd src
-
-# Install dependencies
-npm install
-
-# Build for production (output: src/dist/)
-npm run build
-
-# Run development server (hot reload on port 1420)
-npm run dev
-
-# Lint code
-npm run lint
-```
-
-### Backend (Rust + Tauri)
-
-```bash
-# Navigate to Tauri directory
-cd src-tauri
-
-# Check/compile Rust code
-cargo check
-cargo build
-
-# Build release binary
-cargo build --release
-
-# Run Tauri in development mode (requires frontend built first)
-cargo tauri dev
-
-# Build full application bundle
-cargo tauri build
-```
-
-### Full Application
-
-```bash
-# From project root - complete build process:
-
-# 1. Build frontend
-cd src && npm install && npm run build && cd ..
-
-# 2. Build Tauri application
-cd src-tauri && cargo tauri build
-```
-
----
-
-## Running the Application
-
-### Development Mode (recommended for development)
-
-```bash
-# Ensure frontend dependencies are installed
+# Install frontend dependencies
 cd src && npm install && cd ..
 
 # Run with hot reload
 cd src-tauri && cargo tauri dev
 ```
 
-This starts:
-- Vite dev server for frontend (with hot reload)
-- Tauri application window
-- Changes to frontend code will hot reload
-- Changes to Rust code will trigger recompilation
-
 ### Production Build
 
-After running the build scripts, find the artifacts:
-
 **macOS:**
-- App Bundle: `src-tauri/target/release/bundle/macos/Print Cloud Client.app`
-- DMG Installer: `src-tauri/target/release/bundle/dmg/`
-- Also copied to: `release/Print Cloud Client.app`
-
-**Linux:**
-- Binary: `src-tauri/target/release/print-cloud-client`
-- AppImage: `src-tauri/target/release/bundle/appimage/`
-- Debian package: `src-tauri/target/release/bundle/deb/`
-- Also copied to: `release/print-cloud-client`
-
-**Windows:**
-- Executable: `src-tauri\target\release\print-cloud-client.exe`
-- MSI Installer: `src-tauri\target\release\bundle\msi\`
-
----
-
-## Docker Build (Linux Only)
-
-Docker can be used to build Linux binaries without installing system dependencies locally.
-
 ```bash
-# Build using Docker
-docker compose up
-
-# Run the built binary
-./release/print-cloud-client
+./scripts/install-deps-macos.sh
+./scripts/build-macos.sh
+# Output: src-tauri/target/release/bundle/macos/Print Cloud Client.app
 ```
 
-**Note:** Docker builds produce **Linux binaries only**. macOS and Windows builds require native environments.
+**Linux:**
+```bash
+./scripts/install-deps-linux.sh
+./scripts/build-linux.sh
+# Output: src-tauri/target/release/bundle/appimage/
+```
 
----
+**Windows:**
+- Install Visual Studio Build Tools, Node.js, Rust, `cargo install tauri-cli`
+- `cd src-tauri && cargo tauri build`
+
+## Security
+
+### Device Identity
+
+On first launch, PCC generates an Ed25519 + X25519 key pair stored in an AES-256-GCM encrypted file at `<app_data>/device_keys.dat`. The encryption key is derived from the machine ID, tying it to this specific device.
+
+### Outbound Message Signing
+
+Every WebSocket message sent to PCS is wrapped in a signed envelope:
+
+```
+signing_input = "{id}|{type}|{timestamp}|{base64(sha256(canonical_payload_json))}"
+signature     = ed25519.sign(signing_input, device_private_key)
+```
+
+PCS rejects any message with an invalid signature or a timestamp outside ±30 seconds.
+
+### Inbound Message Verification
+
+Every message received from PCS is verified against the PCS Ed25519 public key. PCC fetches the current key from `{pcs_url}/.well-known/pubkey` at startup, enabling key rotation without a rebuild. A compiled-in fallback is used until the fetch completes.
+
+### Print Job Encryption
+
+Print job files are encrypted by PCS before transfer using ECIES:
+- PCS generates an ephemeral X25519 key pair per job (forward secrecy)
+- Shared secret: `ECDH(ephemeral_priv, pcc_x25519_pub)`
+- Key derivation: `HKDF-SHA256(shared_secret, "pcc-print-job-v1")` → 32-byte AES key
+- Each 64 KB chunk is independently encrypted: `AES-256-GCM(key, baseNonce || chunkIndex, chunk)`
+- PCC decrypts inline per chunk — no full-file buffering
+
+SHA-256 is verified against the plaintext after decryption.
+
+### Token Refresh Signing
+
+`POST /api/v1/auth/refresh-token` requests to ATS are signed with the device Ed25519 key:
+
+```
+signing_input = "{token}|{machineId}|{timestamp_ms}"
+```
+
+ATS pins the device's public key on first refresh and verifies every subsequent refresh request.
+
+## Key Rotation
+
+To rotate the PCS signing key:
+1. Generate a new key pair (see PCS README)
+2. Update `PCS_ED25519_PRIVATE_KEY` in your PCS environment
+3. Update `PCS_ED25519_PUBLIC_KEY_B64` in `src-tauri/src/crypto/signing.rs` and rebuild PCC
+4. Running PCC instances pick up the new key automatically from `/.well-known/pubkey` on next startup
 
 ## Troubleshooting
-
-### Common Issues
 
 **"cargo-tauri not found"**
 ```bash
@@ -243,13 +145,10 @@ cargo install tauri-cli
 **"webkit2gtk not found" (Linux)**
 ```bash
 ./scripts/install-deps-linux.sh
-# or manually:
-sudo apt install libwebkit2gtk-4.1-dev
 ```
 
-**Frontend not loading in Tauri**
+**Frontend not loading**
 ```bash
-# Ensure frontend is built first
 cd src && npm run build
 ```
 

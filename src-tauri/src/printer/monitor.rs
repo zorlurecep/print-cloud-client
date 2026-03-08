@@ -136,7 +136,7 @@ fn send_printer_list_to_cloud(app_handle: &tauri::AppHandle, printers: Vec<Print
         let msg = crate::protocol::OutgoingMessage::PrinterList {
             payload: crate::protocol::PrinterListPayload { printers },
         };
-        if let Err(e) = state.connection.send_message(msg.to_json()).await {
+        if let Err(e) = state.send_signed_message(msg).await {
             tracing::warn!("[Monitor] Failed to send printer list to cloud: {}", e);
         } else {
             tracing::info!("[Monitor] Sent updated printer list to cloud");

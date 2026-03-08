@@ -33,6 +33,11 @@ tower = "0.4"
 tower-http = { version = "0.5", features = ["cors"] }
 base64 = "0.22"
 sha2 = "0.10"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+rand = "0.8"
+aes-gcm = "0.10"
+hkdf = { version = "0.12", features = ["std"] }
 sysinfo = "0.32"
 hostname = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

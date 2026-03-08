@@ -67,6 +67,20 @@ impl AppConfig {
         self.auth_base_url.clone()
     }
 
+    /// Returns the HTTP base URL for PCS derived from `ws_base_url`.
+    /// Converts `wss://` → `https://` and `ws://` → `http://`, stripping trailing slashes.
+    /// Used for REST calls to PCS (e.g. `/.well-known/pubkey`).
+    pub fn pcs_http_url(&self) -> String {
+        let base = self.ws_base_url.trim_end_matches('/');
+        if base.starts_with("wss://") {
+            base.replacen("wss://", "https://", 1)
+        } else if base.starts_with("ws://") {
+            base.replacen("ws://", "http://", 1)
+        } else {
+            base.to_string()
+        }
+    }
+
     /// Returns the WebSocket URL derived from `ws_base_url`.
     /// Converts `https://` → `wss://` and `http://` → `ws://`, then appends `/ws`.
     pub fn ws_url(&self) -> String {

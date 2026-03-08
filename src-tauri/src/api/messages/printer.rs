@@ -20,7 +20,7 @@ pub async fn send_printer_list(app: &AppHandle) -> Result<(), String> {
     let msg = OutgoingMessage::PrinterList {
         payload: PrinterListPayload { printers },
     };
-    state.connection.send_message(msg.to_json()).await?;
+    state.send_signed_message(msg).await?;
     info!("[WS →] Sent printer_list | {} printers: {:?}", count, names);
     Ok(())
 }

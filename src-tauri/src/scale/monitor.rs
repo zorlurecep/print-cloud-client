@@ -110,7 +110,7 @@ pub fn start_monitor(
                         stream_id: None,
                     },
                 };
-                if let Err(e) = state.connection.send_message(msg.to_json()).await {
+                if let Err(e) = state.send_signed_message(msg).await {
                     warn!("Scale monitor: failed to send scale_status connected=true: {e}");
                 } else {
                     info!("Scale monitor: sent scale_status connected=true to cloud");
@@ -170,7 +170,7 @@ pub fn start_monitor(
                                     stream_id: None,
                                 },
                             };
-                            if let Err(e) = state.connection.send_message(msg.to_json()).await {
+                            if let Err(e) = state.send_signed_message(msg).await {
                                 warn!("Scale monitor: failed to send scale_status disconnected: {e}");
                             } else {
                                 info!("Scale monitor: sent scale_status connected=false to cloud");

@@ -43,9 +43,5 @@ pub async fn handle_get_logs(
         }
     };
 
-    state
-        .connection
-        .send_message(msg.to_json())
-        .await
-        .map(|_| ())
+    state.send_signed_message(msg).await
 }
