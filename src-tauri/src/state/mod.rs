@@ -16,6 +16,7 @@ use crate::crypto::keys::DeviceKeyPair;
 use crate::printer::{PrinterBackend, PrinterMonitor};
 use crate::protocol::OutgoingMessage;
 use crate::scale::types::ScaleState;
+use ed25519_dalek::VerifyingKey;
 
 /// Shared token store for the auth bridge server.
 /// The server is started once and this store is polled by `poll_for_token`.
@@ -101,6 +102,11 @@ pub struct AppState {
     /// Device asymmetric key pair — Ed25519 for signing, X25519 for decryption.
     /// Generated once on first run and persisted in the OS keychain.
     pub device_key_pair: Arc<DeviceKeyPair>,
+
+    /// Current PCS Ed25519 verifying key used to authenticate inbound WS messages.
+    /// Initialised from the compiled-in constant; updated at startup by fetching
+    /// `{pcs_http_url}/.well-known/pubkey` so key rotation doesn't require a rebuild.
+    pub pcs_verifying_key: RwLock<VerifyingKey>,
 }
 
 impl AppState {
@@ -109,6 +115,7 @@ impl AppState {
         connection: Arc<dyn Connection>,
         config: AppConfig,
         device_key_pair: DeviceKeyPair,
+        pcs_verifying_key: VerifyingKey,
     ) -> Self {
         let backend = crate::printer::create_backend();
 
@@ -126,7 +133,18 @@ impl AppState {
             active_transfer: Arc::new(Mutex::new(None)),
             auth_bridge_token: Arc::new(Mutex::new(None)),
             device_key_pair: Arc::new(device_key_pair),
+            pcs_verifying_key: RwLock::new(pcs_verifying_key),
         }
+    }
+
+    /// Replace the in-memory PCS verifying key with a freshly fetched one.
+    pub async fn update_pcs_verifying_key(&self, key: VerifyingKey) {
+        *self.pcs_verifying_key.write().await = key;
+    }
+
+    /// Return a copy of the current PCS verifying key.
+    pub async fn get_pcs_verifying_key(&self) -> VerifyingKey {
+        *self.pcs_verifying_key.read().await
     }
 
     /// Update the connection status.

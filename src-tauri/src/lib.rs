@@ -185,8 +185,62 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
                     Box::<dyn std::error::Error>::from(e)
                 })?;
 
+            // Seed the PCS verifying key from the compiled-in constant.
+            // A background task (spawned below) will fetch /.well-known/pubkey and
+            // replace this with the live key, enabling rotation without a rebuild.
+            let pcs_verifying_key =
+                crypto::signing::compiled_pcs_verifying_key().map_err(|e| {
+                    error!("[CRYPTO] FATAL: could not decode compiled-in PCS key: {}", e);
+                    Box::<dyn std::error::Error>::from(e)
+                })?;
+
             let ws_connection = Arc::new(WebSocketConnection::new(config.heartbeat_interval_secs));
-            app.manage(AppState::with_config(ws_connection, config, device_key_pair));
+            app.manage(AppState::with_config(ws_connection, config, device_key_pair, pcs_verifying_key));
+
+            // Fetch the live PCS Ed25519 public key from /.well-known/pubkey.
+            // Runs in the background so it doesn't block startup; the compiled-in
+            // key is used until this resolves.
+            {
+                let fetch_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = fetch_app.state::<AppState>();
+                    let pcs_http_url = state.config.read().await.pcs_http_url();
+                    let url = format!("{}/.well-known/pubkey", pcs_http_url);
+                    match reqwest::get(&url).await {
+                        Ok(resp) if resp.status().is_success() => {
+                            match resp.json::<serde_json::Value>().await {
+                                Ok(body) => {
+                                    let pub_key_b64 = body
+                                        .get("publicKey")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default();
+                                    match crypto::signing::decode_verifying_key(pub_key_b64) {
+                                        Ok(key) => {
+                                            state.update_pcs_verifying_key(key).await;
+                                            info!(
+                                                "[CRYPTO] PCS verifying key updated from /.well-known/pubkey | key={}",
+                                                pub_key_b64
+                                            );
+                                        }
+                                        Err(e) => {
+                                            warn!("[CRYPTO] /.well-known/pubkey returned invalid key: {}", e);
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    warn!("[CRYPTO] Failed to parse /.well-known/pubkey response: {}", e);
+                                }
+                            }
+                        }
+                        Ok(resp) => {
+                            warn!("[CRYPTO] /.well-known/pubkey returned HTTP {}", resp.status());
+                        }
+                        Err(e) => {
+                            warn!("[CRYPTO] Could not reach /.well-known/pubkey — using compiled-in key: {}", e);
+                        }
+                    }
+                });
+            }
 
             // Start the printer monitor.
             // Passes the AppHandle so state changes are propagated to the

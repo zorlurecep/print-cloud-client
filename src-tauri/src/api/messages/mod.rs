@@ -16,8 +16,11 @@ use tauri::{AppHandle, Manager};
 use tracing::{debug, info, trace, warn};
 
 pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
-    // Verify the Ed25519 signature from PCS (enforced — messages without a valid signature are rejected).
-    if let Err(e) = crate::crypto::signing::verify_incoming(&message) {
+    // Verify the Ed25519 signature from PCS using the current verifying key.
+    // The key is fetched from /.well-known/pubkey at startup; falls back to the
+    // compiled-in constant until that fetch completes (or if it fails).
+    let pcs_key = app.state::<crate::state::AppState>().get_pcs_verifying_key().await;
+    if let Err(e) = crate::crypto::signing::verify_incoming(&message, &pcs_key) {
         warn!("[CRYPTO] Incoming message signature invalid — dropping: {}", e);
         return Err(format!("signature verification failed: {}", e));
     }

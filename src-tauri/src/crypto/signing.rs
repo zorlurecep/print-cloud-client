@@ -27,7 +27,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tracing::{trace, warn};
+use tracing::trace;
 use uuid::Uuid;
 
 use crate::protocol::OutgoingMessage;
@@ -221,17 +221,18 @@ pub fn sign_message(
 }
 
 // ---------------------------------------------------------------------------
-// PCS compiled-in verifying key
+// PCS compiled-in verifying key (fallback / initial value)
 // ---------------------------------------------------------------------------
 
 /// Base64-encoded Ed25519 public key for the Print Cloud Service.
 ///
-/// This key is compiled into the binary and is used to verify all messages
-/// received from PCS over the WebSocket. Rotate by rebuilding with a new key.
-const PCS_ED25519_PUBLIC_KEY_B64: &str = "Q3GxkHXVA8fmo/xp9F3tnaAqrerW/atUwVlkzOpfaYk=";
+/// Used as the initial value in `AppState.pcs_verifying_key` before the startup
+/// fetch from `/.well-known/pubkey` completes. Rotate by deploying PCS with a new
+/// `PCS_ED25519_PRIVATE_KEY` — PCC will pick it up on next start via the endpoint.
+pub const PCS_ED25519_PUBLIC_KEY_B64: &str = "Q3GxkHXVA8fmo/xp9F3tnaAqrerW/atUwVlkzOpfaYk=";
 
-/// Load and decode the PCS verifying key once.
-fn pcs_verifying_key() -> Result<VerifyingKey, String> {
+/// Decode the compiled-in PCS verifying key. Used at startup to seed `AppState`.
+pub fn compiled_pcs_verifying_key() -> Result<VerifyingKey, String> {
     let bytes = BASE64
         .decode(PCS_ED25519_PUBLIC_KEY_B64)
         .map_err(|e| format!("PCS public key base64 decode failed: {}", e))?;
@@ -239,6 +240,17 @@ fn pcs_verifying_key() -> Result<VerifyingKey, String> {
         .try_into()
         .map_err(|_| "PCS public key must be 32 bytes".to_string())?;
     VerifyingKey::from_bytes(&arr).map_err(|e| format!("Invalid PCS verifying key: {}", e))
+}
+
+/// Decode an arbitrary base64 Ed25519 public key (e.g. fetched from `/.well-known/pubkey`).
+pub fn decode_verifying_key(b64: &str) -> Result<VerifyingKey, String> {
+    let bytes = BASE64
+        .decode(b64)
+        .map_err(|e| format!("Public key base64 decode failed: {}", e))?;
+    let arr: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| "Public key must be 32 bytes".to_string())?;
+    VerifyingKey::from_bytes(&arr).map_err(|e| format!("Invalid Ed25519 key: {}", e))
 }
 
 // ---------------------------------------------------------------------------
@@ -250,8 +262,8 @@ fn pcs_verifying_key() -> Result<VerifyingKey, String> {
 /// Enforces:
 /// - Presence of a `sig` field with `v=1, alg="ed25519"`.
 /// - ±30 second timestamp window (replay protection).
-/// - Valid Ed25519 signature against the compiled-in PCS public key.
-pub fn verify_incoming(raw_json: &serde_json::Value) -> Result<(), String> {
+/// - Valid Ed25519 signature against `verifying_key` (from `AppState.pcs_verifying_key`).
+pub fn verify_incoming(raw_json: &serde_json::Value, verifying_key: &VerifyingKey) -> Result<(), String> {
     let sig_obj = match raw_json.get("sig") {
         Some(s) => s,
         None => {
@@ -304,7 +316,6 @@ pub fn verify_incoming(raw_json: &serde_json::Value) -> Result<(), String> {
         .map_err(|_| "signature must be 64 bytes".to_string())?;
     let signature = ed25519_dalek::Signature::from_bytes(&sig_arr);
 
-    let verifying_key = pcs_verifying_key()?;
     verifying_key
         .verify(signing_input.as_bytes(), &signature)
         .map_err(|e| format!("Ed25519 verify failed: {}", e))?;
