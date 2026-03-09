@@ -396,7 +396,7 @@ impl WindowsBackend {
                 let bmp_height = bitmap.height() as i32;
                 let pixels = bitmap.as_rgba_bytes();
 
-                Self::paint_rgba_frame(h_dc, width, height, pixels, bmp_width, bmp_height)?;
+                Self::paint_rgba_frame(h_dc, width, height, &pixels, bmp_width, bmp_height)?;
 
                 if EndPage(h_dc) <= 0 {
                     return Err(PrinterError::Platform("Failed to end page".into()));
