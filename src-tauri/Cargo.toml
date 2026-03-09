@@ -49,6 +49,7 @@ cups_rs = "0.3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 pdfium-render = "0.8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 windows = { version = "0.62", features = [
     "Win32_Foundation",

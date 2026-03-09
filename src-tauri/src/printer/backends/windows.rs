@@ -1,6 +1,7 @@
 use crate::printer::{
     JobId, PrinterDiscovery, PrinterError, PrinterInfo, PrinterOperations, PrinterState, Result,
 };
+use image;
 use pdfium_render::prelude::*;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -242,41 +243,120 @@ impl PrinterDiscovery for WindowsBackend {
     }
 }
 
-impl PrinterOperations for WindowsBackend {
-    fn print_file(&self, printer_id: &str, pdf_path: &Path) -> Result<JobId> {
-        info!("[Windows] print_file() called");
-        info!("[Windows]   Printer: {}", printer_id);
-        info!("[Windows]   File: {}", pdf_path.display());
+impl WindowsBackend {
+    /// Open the printer and create a GDI device context. Returns `(h_printer, h_dc, width, height)`.
+    unsafe fn open_printer_dc(
+        printer_id: &str,
+    ) -> Result<(PRINTER_HANDLE, windows::Win32::Graphics::Gdi::HDC, i32, i32)> {
+        let printer_name_wide: Vec<u16> = printer_id
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
 
-        // Validate file exists
-        if !pdf_path.exists() {
-            error!("[Windows] File not found: {}", pdf_path.display());
-            return Err(PrinterError::Io(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("File not found: {}", pdf_path.display()),
-            )));
-        }
-
-        // Validate printer exists
-        if !Self::printer_exists(printer_id) {
-            error!("[Windows] Printer not found: {}", printer_id);
+        let mut h_printer = PRINTER_HANDLE::default();
+        if !OpenPrinterW(PCWSTR(printer_name_wide.as_ptr()), &mut h_printer, None).is_ok() {
+            error!("[Windows] Failed to open printer: {}", printer_id);
             return Err(PrinterError::NotFound(printer_id.to_string()));
         }
 
-        // Initialize pdfium
-        debug!("[Windows] Initializing PDFium");
-        let pdfium = Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name())
-            .or_else(|_| Pdfium::bind_to_system_library())
-            .map_err(|e| {
-                error!("[Windows] PDFium initialization failed: {:?}", e);
-                PrinterError::Platform(format!("Pdfium init failed: {:?}", e))
-            })?;
+        let h_dc = CreateDCW(None, PCWSTR(printer_name_wide.as_ptr()), None, None);
+        if h_dc.is_invalid() {
+            error!("[Windows] Failed to create device context");
+            let _ = ClosePrinter(h_printer);
+            return Err(PrinterError::Platform("Failed to create DC".into()));
+        }
 
-        let pdfium = Pdfium::new(pdfium);
+        let width = GetDeviceCaps(Some(h_dc), HORZRES);
+        let height = GetDeviceCaps(Some(h_dc), VERTRES);
+        debug!("[Windows] Printer DC: {}x{} pixels", width, height);
 
-        // Load PDF
-        debug!("[Windows] Loading PDF file");
-        let document = pdfium.load_pdf_from_file(pdf_path, None).map_err(|e| {
+        Ok((h_printer, h_dc, width, height))
+    }
+
+    /// Start a GDI print document. Returns the OS job id.
+    unsafe fn start_doc(
+        h_dc: windows::Win32::Graphics::Gdi::HDC,
+        h_printer: PRINTER_HANDLE,
+        doc_name: &str,
+    ) -> Result<i32> {
+        let doc_name_wide: Vec<u16> = doc_name.encode_utf16().chain(std::iter::once(0)).collect();
+        let doc_info = DOCINFOW {
+            cbSize: std::mem::size_of::<DOCINFOW>() as i32,
+            lpszDocName: PCWSTR(doc_name_wide.as_ptr()),
+            lpszOutput: PCWSTR::null(),
+            lpszDatatype: PCWSTR::null(),
+            fwType: 0,
+        };
+        let job_id = StartDocW(h_dc, &doc_info);
+        if job_id <= 0 {
+            error!("[Windows] Failed to start print document");
+            let _ = DeleteDC(h_dc);
+            let _ = ClosePrinter(h_printer);
+            return Err(PrinterError::PrintFailed("Failed to start document".into()));
+        }
+        info!("[Windows] Print job started. OS job id: {}", job_id);
+        Ok(job_id)
+    }
+
+    /// Paint a single RGBA bitmap frame to the DC via StretchDIBits.
+    unsafe fn paint_rgba_frame(
+        h_dc: windows::Win32::Graphics::Gdi::HDC,
+        page_width: i32,
+        page_height: i32,
+        pixels: &[u8],
+        bmp_width: i32,
+        bmp_height: i32,
+    ) -> Result<()> {
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: bmp_width,
+                biHeight: -bmp_height, // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0 as u32,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [RGBQUAD::default(); 1],
+        };
+        let result = StretchDIBits(
+            h_dc,
+            0,
+            0,
+            page_width,
+            page_height,
+            0,
+            0,
+            bmp_width,
+            bmp_height,
+            Some(pixels.as_ptr() as *const _),
+            &bmi,
+            DIB_RGB_COLORS,
+            SRCCOPY,
+        );
+        if result == 0 {
+            return Err(PrinterError::Platform("StretchDIBits failed".into()));
+        }
+        Ok(())
+    }
+
+    fn print_pdf_file(&self, printer_id: &str, file_path: &Path) -> Result<JobId> {
+        debug!("[Windows] Printing PDF: {}", file_path.display());
+
+        let pdfium = Pdfium::new(
+            Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name())
+                .or_else(|_| Pdfium::bind_to_system_library())
+                .map_err(|e| {
+                    error!("[Windows] PDFium init failed: {:?}", e);
+                    PrinterError::Platform(format!("Pdfium init failed: {:?}", e))
+                })?,
+        );
+
+        let document = pdfium.load_pdf_from_file(file_path, None).map_err(|e| {
             error!("[Windows] Failed to load PDF: {:?}", e);
             PrinterError::Platform(format!("Failed to load PDF: {:?}", e))
         })?;
@@ -284,93 +364,26 @@ impl PrinterOperations for WindowsBackend {
         let page_count = document.pages().len();
         info!("[Windows] PDF loaded: {} pages", page_count);
 
-        // Open printer and create DC
-        debug!("[Windows] Opening printer handle");
-        let (h_printer, h_dc) = unsafe {
-            let printer_name_wide: Vec<u16> = printer_id
-                .encode_utf16()
-                .chain(std::iter::once(0))
-                .collect();
+        let (h_printer, h_dc, width, height) =
+            unsafe { Self::open_printer_dc(printer_id)? };
 
-            let mut h_printer = PRINTER_HANDLE::default();
-            let result = OpenPrinterW(PCWSTR(printer_name_wide.as_ptr()), &mut h_printer, None);
+        let doc_name = file_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Print Job");
+        let job_id = unsafe { Self::start_doc(h_dc, h_printer, doc_name)? };
 
-            if !result.is_ok() {
-                error!("[Windows] Failed to open printer");
-                return Err(PrinterError::NotFound(printer_id.to_string()));
-            }
-
-            debug!("[Windows] Creating device context");
-            let h_dc = CreateDCW(None, PCWSTR(printer_name_wide.as_ptr()), None, None);
-
-            if h_dc.is_invalid() {
-                error!("[Windows] Failed to create device context");
-                let _ = ClosePrinter(h_printer);
-                return Err(PrinterError::Platform("Failed to create DC".into()));
-            }
-
-            (h_printer, h_dc)
-        };
-
-        // Get printer capabilities
-        let (width, height) = unsafe {
-            (
-                GetDeviceCaps(Some(h_dc), HORZRES),
-                GetDeviceCaps(Some(h_dc), VERTRES),
-            )
-        };
-        debug!(
-            "[Windows] Printer capabilities: {}x{} pixels",
-            width, height
-        );
-
-        // Start print job
-        debug!("[Windows] Starting print job");
-        let job_id = unsafe {
-            let doc_name = pdf_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("Print Job");
-
-            let doc_name_wide: Vec<u16> =
-                doc_name.encode_utf16().chain(std::iter::once(0)).collect();
-
-            let doc_info = DOCINFOW {
-                cbSize: std::mem::size_of::<DOCINFOW>() as i32,
-                lpszDocName: PCWSTR(doc_name_wide.as_ptr()),
-                lpszOutput: PCWSTR::null(),
-                lpszDatatype: PCWSTR::null(),
-                fwType: 0,
-            };
-
-            let job_id = StartDocW(h_dc, &doc_info);
-            if job_id <= 0 {
-                error!("[Windows] Failed to start print job");
-                let _ = DeleteDC(h_dc);
-                let _ = ClosePrinter(h_printer);
-                return Err(PrinterError::PrintFailed("Failed to start document".into()));
-            }
-
-            info!("[Windows] Print job started. Job ID: {}", job_id);
-            job_id
-        };
-
-        // Print each page
-        debug!("[Windows] Rendering and printing {} pages", page_count);
         let mut success = true;
         for page_index in 0..page_count {
             let result = (|| unsafe {
                 let page = document.pages().get(page_index).map_err(|e| {
-                    error!("[Windows] Failed to get page {}: {:?}", page_index, e);
                     PrinterError::Platform(format!("Failed to get page {}: {:?}", page_index, e))
                 })?;
 
                 if StartPage(h_dc) <= 0 {
-                    error!("[Windows] Failed to start page {}", page_index);
                     return Err(PrinterError::Platform("Failed to start page".into()));
                 }
 
-                debug!("[Windows] Rendering page {}", page_index);
                 let bitmap = page
                     .render_with_config(
                         &PdfRenderConfig::new()
@@ -378,73 +391,30 @@ impl PrinterOperations for WindowsBackend {
                             .set_target_height(height)
                             .rotate_if_landscape(PdfPageRenderRotation::None, false),
                     )
-                    .map_err(|e| {
-                        error!("[Windows] Failed to render page {}: {:?}", page_index, e);
-                        PrinterError::Platform(format!("Failed to render page: {:?}", e))
-                    })?;
+                    .map_err(|e| PrinterError::Platform(format!("Render failed: {:?}", e)))?;
 
                 let bmp_width = bitmap.width() as i32;
                 let bmp_height = bitmap.height() as i32;
                 let pixels = bitmap.as_rgba_bytes();
 
-                let bmi = BITMAPINFO {
-                    bmiHeader: BITMAPINFOHEADER {
-                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                        biWidth: bmp_width,
-                        biHeight: -bmp_height,
-                        biPlanes: 1,
-                        biBitCount: 32,
-                        biCompression: BI_RGB.0 as u32,
-                        biSizeImage: 0,
-                        biXPelsPerMeter: 0,
-                        biYPelsPerMeter: 0,
-                        biClrUsed: 0,
-                        biClrImportant: 0,
-                    },
-                    bmiColors: [RGBQUAD::default(); 1],
-                };
-
-                let result = StretchDIBits(
-                    h_dc,
-                    0,
-                    0,
-                    width,
-                    height,
-                    0,
-                    0,
-                    bmp_width,
-                    bmp_height,
-                    Some(pixels.as_ptr() as *const _),
-                    &bmi,
-                    DIB_RGB_COLORS,
-                    SRCCOPY,
-                );
-
-                if result == 0 {
-                    error!("[Windows] Failed to paint bitmap for page {}", page_index);
-                    return Err(PrinterError::Platform("Failed to paint bitmap".into()));
-                }
+                Self::paint_rgba_frame(h_dc, width, height, pixels, bmp_width, bmp_height)?;
 
                 if EndPage(h_dc) <= 0 {
-                    error!("[Windows] Failed to end page {}", page_index);
                     return Err(PrinterError::Platform("Failed to end page".into()));
                 }
-
-                debug!("[Windows] Page {} printed successfully", page_index);
+                debug!("[Windows] Page {} done", page_index);
                 Ok(())
             })();
 
             if result.is_err() {
-                error!("[Windows] Error printing page {}", page_index);
+                error!("[Windows] Error on page {}: {:?}", page_index, result);
                 success = false;
                 break;
             }
         }
 
-        // End or abort
         unsafe {
             if success {
-                debug!("[Windows] Finalizing print job");
                 if EndDoc(h_dc) <= 0 {
                     error!("[Windows] Failed to end document");
                     let _ = DeleteDC(h_dc);
@@ -452,25 +422,125 @@ impl PrinterOperations for WindowsBackend {
                     return Err(PrinterError::PrintFailed("Failed to end document".into()));
                 }
             } else {
-                warn!("[Windows] Aborting print job due to page rendering errors");
+                warn!("[Windows] Aborting due to page errors");
                 let _ = AbortDoc(h_dc);
             }
-
             let _ = DeleteDC(h_dc);
             let _ = ClosePrinter(h_printer);
         }
 
         if !success {
-            error!("[Windows] Print job failed: one or more pages could not be printed");
             return Err(PrinterError::PrintFailed(
                 "Failed to print one or more pages".into(),
             ));
         }
 
-        info!(
-            "[Windows] Print job completed successfully. Job ID: {}",
-            job_id
-        );
+        info!("[Windows] PDF print job completed. OS job id: {}", job_id);
         Ok(JobId::new(job_id.to_string()))
+    }
+
+    fn print_image_file(&self, printer_id: &str, file_path: &Path) -> Result<JobId> {
+        debug!("[Windows] Printing image: {}", file_path.display());
+
+        let img = image::open(file_path)
+            .map_err(|e| {
+                error!("[Windows] Failed to load image {:?}: {:?}", file_path, e);
+                PrinterError::Platform(format!("Failed to load image: {:?}", e))
+            })?
+            .into_rgba8();
+
+        let (h_printer, h_dc, page_width, page_height) =
+            unsafe { Self::open_printer_dc(printer_id)? };
+
+        let doc_name = file_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Print Job");
+        let job_id = unsafe { Self::start_doc(h_dc, h_printer, doc_name)? };
+
+        // Scale the image to fit the printable area while preserving aspect ratio.
+        let (img_w, img_h) = (img.width(), img.height());
+        let scale = (page_width as f64 / img_w as f64)
+            .min(page_height as f64 / img_h as f64);
+        let scaled_w = (img_w as f64 * scale).round() as u32;
+        let scaled_h = (img_h as f64 * scale).round() as u32;
+        let scaled = image::imageops::resize(&img, scaled_w, scaled_h, image::imageops::FilterType::Lanczos3);
+        let pixels = scaled.into_raw(); // Vec<u8> RGBA
+
+        let mut success = true;
+        let result = (|| unsafe {
+            if StartPage(h_dc) <= 0 {
+                return Err(PrinterError::Platform("Failed to start page".into()));
+            }
+            Self::paint_rgba_frame(
+                h_dc,
+                page_width,
+                page_height,
+                &pixels,
+                scaled_w as i32,
+                scaled_h as i32,
+            )?;
+            if EndPage(h_dc) <= 0 {
+                return Err(PrinterError::Platform("Failed to end page".into()));
+            }
+            Ok(())
+        })();
+
+        if result.is_err() {
+            error!("[Windows] Image render error: {:?}", result);
+            success = false;
+        }
+
+        unsafe {
+            if success {
+                if EndDoc(h_dc) <= 0 {
+                    error!("[Windows] Failed to end document");
+                    let _ = DeleteDC(h_dc);
+                    let _ = ClosePrinter(h_printer);
+                    return Err(PrinterError::PrintFailed("Failed to end document".into()));
+                }
+            } else {
+                let _ = AbortDoc(h_dc);
+            }
+            let _ = DeleteDC(h_dc);
+            let _ = ClosePrinter(h_printer);
+        }
+
+        if !success {
+            return Err(PrinterError::PrintFailed("Failed to print image".into()));
+        }
+
+        info!("[Windows] Image print job completed. OS job id: {}", job_id);
+        Ok(JobId::new(job_id.to_string()))
+    }
+}
+
+impl PrinterOperations for WindowsBackend {
+    fn print_file(&self, printer_id: &str, file_path: &Path) -> Result<JobId> {
+        info!("[Windows] print_file() | printer=\"{}\" file={}", printer_id, file_path.display());
+
+        if !file_path.exists() {
+            error!("[Windows] File not found: {}", file_path.display());
+            return Err(PrinterError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("File not found: {}", file_path.display()),
+            )));
+        }
+
+        if !Self::printer_exists(printer_id) {
+            error!("[Windows] Printer not found: {}", printer_id);
+            return Err(PrinterError::NotFound(printer_id.to_string()));
+        }
+
+        let ext = file_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+
+        match ext.as_str() {
+            "png" | "jpg" | "jpeg" => self.print_image_file(printer_id, file_path),
+            _ => self.print_pdf_file(printer_id, file_path),
+        }
     }
 }

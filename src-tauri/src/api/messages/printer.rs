@@ -5,7 +5,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tracing::{debug, error, info, trace};
 
 use super::transfer::ContentProvider;
-use crate::api::file_ops::Base64DataUrl;
+use crate::api::file_ops::{mime_to_ext, Base64DataUrl};
 
 /// Build and send the current printer list to the cloud.
 pub async fn send_printer_list(app: &AppHandle) -> Result<(), String> {
@@ -76,7 +76,8 @@ pub async fn process_print_job(
 
     info!("[PRINT] Processing print job | printer=\"{}\"", printer_id);
 
-    let pdf_bytes = content_provider.fetch_content().await.map_err(|e| {
+    let mime_type = content_provider.content_type().to_string();
+    let file_bytes = content_provider.fetch_content().await.map_err(|e| {
         error!(
             "[PRINT] Failed to fetch content for printer \"{}\": {}",
             printer_id, e
@@ -85,19 +86,21 @@ pub async fn process_print_job(
     })?;
 
     info!(
-        "[PRINT] Content fetched | printer=\"{}\" | {} bytes ({:.1} KB)",
+        "[PRINT] Content fetched | printer=\"{}\" | {} bytes ({:.1} KB) | mime={}",
         printer_id,
-        pdf_bytes.len(),
-        pdf_bytes.len() as f64 / 1024.0
+        file_bytes.len(),
+        file_bytes.len() as f64 / 1024.0,
+        mime_type,
     );
 
-    let file_path = std::env::temp_dir().join(format!("print_job_{}.pdf", uuid::Uuid::new_v4()));
+    let ext = mime_to_ext(&mime_type);
+    let file_path = std::env::temp_dir().join(format!("print_job_{}{}", uuid::Uuid::new_v4(), ext));
 
-    debug!("[PRINT] Writing PDF to temp file: {}", file_path.display());
+    debug!("[PRINT] Writing to temp file: {}", file_path.display());
 
-    std::fs::write(&file_path, &pdf_bytes).map_err(|e| {
+    std::fs::write(&file_path, &file_bytes).map_err(|e| {
         error!("[PRINT] Failed to write temp file: {}", e);
-        format!("Failed to write PDF file: {}", e)
+        format!("Failed to write file: {}", e)
     })?;
 
     let state = app.state::<AppState>();
