@@ -12,7 +12,7 @@ use tokio::sync::Notify;
 use tracing::{debug, error, info, warn};
 
 use super::printer::process_print_job;
-use crate::api::file_ops::StreamedFile;
+use crate::api::file_ops::{mime_to_ext, StreamedFile};
 
 pub async fn handle_binary_frame(app: &AppHandle, bytes: Vec<u8>) -> Result<(), String> {
     let state = app.state::<AppState>();
@@ -116,7 +116,8 @@ pub async fn handle_file_transfer_start(
         .and_then(|p| p.get("enc"))
         .and_then(|v| serde_json::from_value(v.clone()).ok());
 
-    let temp_path = std::env::temp_dir().join(format!("pcc_transfer_{}.pdf", transfer_id));
+    let ext = mime_to_ext(&mime_type);
+    let temp_path = std::env::temp_dir().join(format!("pcc_transfer_{}{}", transfer_id, ext));
 
     let file = tokio::fs::File::create(&temp_path).await.map_err(|e| {
         error!(
@@ -242,6 +243,7 @@ pub async fn handle_file_transfer_end(
     let ActiveTransfer {
         transfer_id,
         printer_name,
+        mime_type,
         expected_sha256,
         temp_path,
         mut file,
@@ -293,6 +295,7 @@ pub async fn handle_file_transfer_end(
     if status == "ok" {
         let content_provider = StreamedFile {
             path: temp_path.clone(),
+            mime_type,
         };
         let print_result = process_print_job(app, &printer_name, Box::new(content_provider)).await;
         let _ = tokio::fs::remove_file(&temp_path).await;

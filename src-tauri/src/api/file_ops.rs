@@ -18,6 +18,7 @@ pub trait ContentProvider: Send + Sync {
 /// File-on-disk content provider (used after binary streaming transfer)
 pub struct StreamedFile {
     pub path: std::path::PathBuf,
+    pub mime_type: String,
 }
 
 #[async_trait]
@@ -29,7 +30,18 @@ impl ContentProvider for StreamedFile {
     }
 
     fn content_type(&self) -> &str {
-        "application/pdf"
+        &self.mime_type
+    }
+}
+
+/// Map a MIME type string to its canonical file extension (including the dot).
+pub fn mime_to_ext(mime_type: &str) -> &'static str {
+    match mime_type {
+        "application/pdf" | "application/postscript" => ".pdf",
+        "image/png" => ".png",
+        "image/jpeg" => ".jpg",
+        "application/zpl" | "application/octet-stream" | "text/plain" => ".zpl",
+        _ => ".bin",
     }
 }
 

@@ -5,7 +5,7 @@
 //! URL (e.g. a presigned S3 URL), verifies the SHA-256 hash, and prints it
 //! using the same local printer pipeline as binary-streamed jobs.
 
-use crate::api::file_ops::StreamedFile;
+use crate::api::file_ops::{mime_to_ext, StreamedFile};
 use crate::protocol::{JobStatusPayload, OutgoingMessage};
 use crate::state::AppState;
 use sha2::{Digest, Sha256};
@@ -130,7 +130,7 @@ pub async fn handle_print_url_job(
 
     info!("[URL-JOB] Temp file ready | jobId={} path={:?}", job_id, temp_path);
 
-    let content_provider = StreamedFile { path: temp_path.clone() };
+    let content_provider = StreamedFile { path: temp_path.clone(), mime_type: mime_type.clone() };
     let print_result = super::printer::process_print_job(app, &printer_name, Box::new(content_provider)).await;
     let _ = tokio::fs::remove_file(&temp_path).await;
 
@@ -168,12 +168,3 @@ async fn send_job_status(
     })
 }
 
-fn mime_to_ext(mime_type: &str) -> &'static str {
-    match mime_type {
-        "application/pdf" | "application/postscript" => ".pdf",
-        "image/png" => ".png",
-        "image/jpeg" => ".jpg",
-        "application/zpl" | "application/octet-stream" | "text/plain" => ".zpl",
-        _ => ".bin",
-    }
-}
