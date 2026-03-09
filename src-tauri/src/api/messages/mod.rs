@@ -7,6 +7,7 @@ mod logs;
 mod printer;
 mod scale;
 mod transfer;
+mod url_job;
 
 // Public surface — same paths as before
 pub use printer::send_printer_list;
@@ -32,7 +33,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
 
     match msg_type {
         "print_job" | "request_printers" | "auth_result" | "scale_read_request"
-        | "scale_stream_start" | "scale_stream_stop" | "get_logs" => {
+        | "scale_stream_start" | "scale_stream_stop" | "get_logs" | "print_url_job" => {
             info!("[WS ←] Received | type=\"{}\"", msg_type);
         }
         _ => {
@@ -52,6 +53,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
         "scale_stream_stop" => scale::handle_scale_stream_stop(app, message).await,
         "file_transfer_start" => transfer::handle_file_transfer_start(app, message).await,
         "file_transfer_end" => transfer::handle_file_transfer_end(app, message).await,
+        "print_url_job" => url_job::handle_print_url_job(app, message).await,
         "get_logs" => logs::handle_get_logs(app, message).await,
         "heartbeat_ack" => {
             debug!("[WS ←] Heartbeat acknowledged by server");

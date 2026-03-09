@@ -76,6 +76,17 @@ pub struct ScaleReadError {
     pub stream_id: Option<String>,
 }
 
+/// Job status update sent back to PCS after a URL-based print job completes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobStatusPayload {
+    pub job_id: String,
+    /// "PRINTING" | "COMPLETED" | "FAILED"
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// File transfer acknowledgement.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -147,6 +158,11 @@ pub enum OutgoingMessage {
     /// Response to a `get_logs` request.
     LogsResponse {
         payload: LogsResponse,
+    },
+
+    /// Job status update — sent after URL-based print jobs.
+    JobStatus {
+        payload: JobStatusPayload,
     },
 
     /// Keepalive sent every 300 s.
