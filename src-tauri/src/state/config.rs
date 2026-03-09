@@ -42,6 +42,12 @@ pub struct AppConfig {
     /// Set this to match TOKEN_EXPIRY_HOURS * 3600 on the auth service.
     /// PCC will refresh when the token is 80% through its lifetime.
     pub token_ttl_secs: u64,
+
+    /// How long to keep transfer temp files (pcc_transfer_*) before cleaning them up, in hours.
+    pub transfer_retention_hours: u64,
+
+    /// How often to run the transfer temp file cleanup task, in minutes.
+    pub transfer_cleanup_interval_minutes: u64,
 }
 
 impl Default for AppConfig {
@@ -57,6 +63,8 @@ impl Default for AppConfig {
             printer_monitor_interval_secs: 5,
             scale_reconnect_interval_ms: 5000,
             token_ttl_secs: 3600, // 1 hour default — match TOKEN_EXPIRY_HOURS
+            transfer_retention_hours: 1,
+            transfer_cleanup_interval_minutes: 15,
         }
     }
 }

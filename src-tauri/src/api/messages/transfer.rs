@@ -128,8 +128,8 @@ pub async fn handle_file_transfer_start(
     })?;
 
     info!(
-        "[TRANSFER] Starting | transferId={} jobId={} printer=\"{}\" expectedSize={}",
-        transfer_id, job_id, printer_name, expected_size
+        "[TRANSFER] Starting | transferId={} jobId={} printer=\"{}\" expectedSize={} tempFile={:?}",
+        transfer_id, job_id, printer_name, expected_size, temp_path
     );
 
     let state = app.state::<AppState>();
@@ -145,6 +145,7 @@ pub async fn handle_file_transfer_start(
             }
             Err(e) => {
                 error!("[TRANSFER] Failed to initialise decryptor: {}", e);
+                let _ = tokio::fs::remove_file(&temp_path).await;
                 return Err(e);
             }
         }
@@ -216,7 +217,10 @@ pub async fn handle_file_transfer_end(
         .await
         .is_err()
         {
-            state.active_transfer.lock().await.take();
+            let timed_out = state.active_transfer.lock().await.take();
+            if let Some(t) = timed_out {
+                let _ = tokio::fs::remove_file(&t.temp_path).await;
+            }
             return Err(format!(
                 "[TRANSFER] Timed out waiting for binary frames | transferId={}",
                 transfer_id_msg

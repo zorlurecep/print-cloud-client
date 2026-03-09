@@ -268,6 +268,9 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
                 .ok();
             });
 
+            // Start the transfer temp file cleanup task.
+            api::transfer_cleanup::start_cleanup_task(app.handle().clone());
+
             Ok(())
         })
         .on_window_event(|window, event| {

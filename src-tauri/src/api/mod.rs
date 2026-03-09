@@ -8,3 +8,4 @@ pub mod transfer;
 pub mod scale;
 pub mod logs;
 pub mod token_refresh;
+pub mod transfer_cleanup;
