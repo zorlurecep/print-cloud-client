@@ -1,4 +1,4 @@
-use crate::printer::PrinterInfo;
+use crate::printer::{PrinterError, PrinterInfo};
 use crate::protocol::{OutgoingMessage, PrinterListPayload};
 use crate::state::AppState;
 use tauri::{AppHandle, Emitter, Manager};
@@ -67,6 +67,47 @@ pub async fn handle_print_job(
     process_print_job(app, printer_location, Box::new(content_provider)).await
 }
 
+/// Verify that the leading bytes of `data` are consistent with `mime_type`.
+///
+/// Returns `Err(FormatMismatch)` only when we can definitively say the content
+/// does NOT match (wrong magic bytes for a known format).  Unknown or binary
+/// types pass through unchecked so we never block legitimate jobs on ambiguous
+/// content.
+fn validate_file_format(data: &[u8], mime_type: &str) -> Result<(), PrinterError> {
+    let ok = match mime_type {
+        "application/pdf" => {
+            data.starts_with(b"%PDF") || data.starts_with(b"%!")
+        }
+        "application/postscript" => {
+            data.starts_with(b"%!") || data.starts_with(b"%PDF")
+        }
+        "image/png" => {
+            data.starts_with(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'])
+        }
+        "image/jpeg" => {
+            data.starts_with(&[0xFF, 0xD8, 0xFF])
+        }
+        "application/zpl" | "text/plain" => {
+            // ZPL streams start with ^XA (case-insensitive) but may also be
+            // prefixed with whitespace or BOM.  We don't hard-fail on ZPL
+            // because raw label data has many valid entry points.
+            true
+        }
+        _ => true, // application/octet-stream and anything else: pass through.
+    };
+
+    if ok {
+        Ok(())
+    } else {
+        let msg = format!(
+            "File content does not match declared MIME type '{}'. \
+             Verify the file was not corrupted in transit.",
+            mime_type
+        );
+        Err(PrinterError::FormatMismatch(msg))
+    }
+}
+
 pub async fn process_print_job(
     app: &AppHandle,
     printer_id: &str,
@@ -93,6 +134,17 @@ pub async fn process_print_job(
         mime_type,
     );
 
+    // Phase 3: verify magic bytes before touching the printer.
+    if let Err(e) = validate_file_format(&file_bytes, &mime_type) {
+        error!("[PRINT] Pre-flight failed | printer=\"{}\" | {}", printer_id, e);
+        let error_msg = e.to_string();
+        let _ = app.emit(
+            "print-error",
+            &serde_json::json!({ "printer": printer_id, "error": error_msg }),
+        );
+        return Err(error_msg);
+    }
+
     let ext = mime_to_ext(&mime_type);
     let file_path = std::env::temp_dir().join(format!("print_job_{}{}", uuid::Uuid::new_v4(), ext));
 
@@ -109,7 +161,7 @@ pub async fn process_print_job(
 
     match state
         .printer_backend
-        .print_file(printer_id, Path::new(&file_path))
+        .print_file(printer_id, Path::new(&file_path), &mime_type)
     {
         Ok(job_id) => {
             info!(
@@ -125,6 +177,16 @@ pub async fn process_print_job(
             );
             let _ = std::fs::remove_file(&file_path);
             Ok(())
+        }
+        Err(PrinterError::DriverIncompatible(ref msg)) => {
+            // Surface driver incompatibility as a distinct, actionable error.
+            error!("[PRINT] Driver incompatible | printer=\"{}\"", printer_id);
+            let _ = std::fs::remove_file(&file_path);
+            let _ = app.emit(
+                "print-error",
+                &serde_json::json!({ "printer": printer_id, "error": msg }),
+            );
+            Err(msg.clone())
         }
         Err(e) => {
             error!(

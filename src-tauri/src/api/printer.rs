@@ -93,7 +93,7 @@ fn spool_bytes(printer_name: &str, bytes: &[u8], state: &State<'_, AppState>) ->
 
     let result = state
         .printer_backend
-        .print_file(printer_name, Path::new(&temp_path))
+        .print_file(printer_name, Path::new(&temp_path), "application/pdf")
         .map_err(|e| e.to_string());
 
     let _ = std::fs::remove_file(&temp_path);

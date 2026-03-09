@@ -16,6 +16,15 @@ pub enum PrinterError {
 
     #[error("Invalid configuration: {0}")]
     InvalidConfig(String),
+
+    /// File content does not match the declared MIME type (corrupt transfer or wrong label).
+    #[error("format_mismatch: {0}")]
+    FormatMismatch(String),
+
+    /// Windows driver is a generic/raw driver that cannot perform GDI rendering.
+    /// The message includes the driver name so the caller can surface it to the user.
+    #[error("driver_incompatible: {0}")]
+    DriverIncompatible(String),
 }
 
 pub type Result<T> = std::result::Result<T, PrinterError>;

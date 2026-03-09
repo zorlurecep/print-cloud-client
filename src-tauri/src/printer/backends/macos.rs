@@ -242,18 +242,41 @@ impl PrinterDiscovery for MacOSBackend {
     }
 }
 
+impl MacOSBackend {
+    /// Map a MIME type to the CUPS `document-format` option value.
+    ///
+    /// Declaring this explicitly guarantees CUPS selects the correct filter
+    /// chain from the printer PPD rather than guessing from the file extension.
+    /// Label/binary formats use `application/vnd.cups-raw` to bypass filters
+    /// intentionally — those streams are already in the printer's native language.
+    fn cups_document_format(mime_type: &str) -> &'static str {
+        match mime_type {
+            "application/pdf"        => "application/pdf",
+            "application/postscript" => "application/postscript",
+            "image/png"              => "image/png",
+            "image/jpeg"             => "image/jpeg",
+            // ZPL/EPL/label: printer-ready, must bypass CUPS filter chain.
+            "application/zpl"
+            | "application/octet-stream"
+            | "text/plain"           => "application/vnd.cups-raw",
+            _                        => "application/octet-stream",
+        }
+    }
+}
+
 impl PrinterOperations for MacOSBackend {
-    fn print_file(&self, printer_id: &str, pdf_path: &Path) -> Result<JobId> {
+    fn print_file(&self, printer_id: &str, file_path: &Path, mime_type: &str) -> Result<JobId> {
         info!("[MacOS] print_file() called");
         info!("[MacOS]   Printer: {}", printer_id);
-        info!("[MacOS]   File: {}", pdf_path.display());
+        info!("[MacOS]   File: {}", file_path.display());
+        info!("[MacOS]   MIME: {}", mime_type);
 
         // Validate file
-        if !pdf_path.exists() {
-            error!("[MacOS] File not found: {}", pdf_path.display());
+        if !file_path.exists() {
+            error!("[MacOS] File not found: {}", file_path.display());
             return Err(PrinterError::Io(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                format!("File not found: {}", pdf_path.display()),
+                format!("File not found: {}", file_path.display()),
             )));
         }
 
@@ -267,30 +290,50 @@ impl PrinterOperations for MacOSBackend {
         let printer_cstr = CString::new(printer_id)
             .map_err(|_| PrinterError::InvalidConfig("Invalid printer name".into()))?;
 
-        let file_path_str = pdf_path
+        let file_path_str = file_path
             .to_str()
             .ok_or_else(|| PrinterError::InvalidConfig("Invalid file path encoding".into()))?;
         let file_cstr = CString::new(file_path_str)
             .map_err(|_| PrinterError::InvalidConfig("Invalid file path".into()))?;
 
-        let title = pdf_path
+        let title = file_path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("Print Job");
         let title_cstr = CString::new(title)
             .map_err(|_| PrinterError::InvalidConfig("Invalid job title".into()))?;
 
-        debug!("[MacOS] Sending print job to CUPS: {}", title);
+        let doc_format = Self::cups_document_format(mime_type);
+        debug!("[MacOS] Sending to CUPS: title=\"{}\" document-format={}", title, doc_format);
 
-        // Print via CUPS
+        // Build CUPS options with an explicit document-format declaration.
+        // This forces CUPS to select the correct PPD filter chain rather than
+        // guessing the format from the file extension or magic bytes.
+        let fmt_key = CString::new("document-format")
+            .map_err(|_| PrinterError::Platform("CString failed".into()))?;
+        let fmt_val = CString::new(doc_format)
+            .map_err(|_| PrinterError::Platform("CString failed".into()))?;
+
         unsafe {
+            let mut num_options: i32 = 0;
+            let mut options: *mut cups_rs::bindings::cups_option_t = ptr::null_mut();
+
+            num_options = cups_rs::bindings::cupsAddOption(
+                fmt_key.as_ptr(),
+                fmt_val.as_ptr(),
+                num_options,
+                &mut options,
+            );
+
             let job_id = cups_rs::bindings::cupsPrintFile(
                 printer_cstr.as_ptr(),
                 file_cstr.as_ptr(),
                 title_cstr.as_ptr(),
-                0,
-                ptr::null_mut(),
+                num_options,
+                options,
             );
+
+            cups_rs::bindings::cupsFreeOptions(num_options, options);
 
             if job_id == 0 {
                 let error = cups_rs::bindings::cupsLastErrorString();
@@ -305,7 +348,7 @@ impl PrinterOperations for MacOSBackend {
                 return Err(PrinterError::PrintFailed(error_msg));
             }
 
-            info!("[MacOS] Print job accepted. Job ID: {}", job_id);
+            info!("[MacOS] Print job accepted | jobId={} documentFormat={}", job_id, doc_format);
             Ok(JobId::new(job_id.to_string()))
         }
     }
