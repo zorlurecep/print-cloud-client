@@ -84,16 +84,37 @@ fn generate_test_pdf() -> Vec<u8> {
     pdf
 }
 
-fn spool_bytes(printer_name: &str, bytes: &[u8], state: &State<'_, AppState>) -> Result<String, String> {
+/// Detect MIME type from magic bytes so callers that don't know the format
+/// up-front still pass a correct value to the printer backend.
+fn detect_mime_type(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"%PDF") || bytes.starts_with(b"%!") {
+        "application/pdf"
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n']) {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "image/jpeg"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn spool_bytes(
+    printer_name: &str,
+    bytes: &[u8],
+    mime_type: &str,
+    state: &State<'_, AppState>,
+) -> Result<String, String> {
+    use crate::api::file_ops::mime_to_ext;
     use std::path::Path;
 
-    let temp_path = std::env::temp_dir().join(format!("pcc_print_{}.pdf", uuid::Uuid::new_v4()));
+    let ext = mime_to_ext(mime_type);
+    let temp_path = std::env::temp_dir().join(format!("pcc_print_{}{}", uuid::Uuid::new_v4(), ext));
     std::fs::write(&temp_path, bytes)
-        .map_err(|e| format!("Failed to write temp PDF: {}", e))?;
+        .map_err(|e| format!("Failed to write temp file: {}", e))?;
 
     let result = state
         .printer_backend
-        .print_file(printer_name, Path::new(&temp_path), "application/pdf")
+        .print_file(printer_name, Path::new(&temp_path), mime_type)
         .map_err(|e| e.to_string());
 
     let _ = std::fs::remove_file(&temp_path);
@@ -105,19 +126,24 @@ pub async fn test_print(
     printer_name: String,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    spool_bytes(&printer_name, &generate_test_pdf(), &state)
+    spool_bytes(&printer_name, &generate_test_pdf(), "application/pdf", &state)
 }
 
 #[tauri::command]
 pub async fn print_custom_file(
     printer_name: String,
     file_bytes: Vec<u8>,
+    mime_type: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     if file_bytes.is_empty() {
         return Err("No file data provided".to_string());
     }
-    spool_bytes(&printer_name, &file_bytes, &state)
+    let mime = mime_type
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| detect_mime_type(&file_bytes));
+    spool_bytes(&printer_name, &file_bytes, mime, &state)
 }
 
 // ---------------------------------------------------------------------------
