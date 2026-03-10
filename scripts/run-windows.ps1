@@ -16,53 +16,53 @@ $i = 0
 while ($i -lt $args.Count) {
     $arg = $args[$i]
 
-    switch -Regex ($arg) {
-        "^(-d|--debug)$" {
-            $BuildType = "debug"
-            if (($i + 1 -lt $args.Count) -and ($args[$i + 1] -match "^(trace|debug|info|warn|error)$")) {
-                $LogLevel = $args[$i + 1]; $i++
-            }
-            break
+    if ($arg -eq "-d" -or $arg -eq "--debug") {
+        $BuildType = "debug"
+        if (($i + 1 -lt $args.Count) -and ($args[$i + 1] -match "^(trace|debug|info|warn|error)$")) {
+            $LogLevel = $args[$i + 1]
+            $i++
         }
-        "^(-r|--release)$" {
-            $BuildType = "release"
-            if (($i + 1 -lt $args.Count) -and ($args[$i + 1] -match "^(trace|debug|info|warn|error)$")) {
-                $LogLevel = $args[$i + 1]; $i++
-            }
-            break
+    } elseif ($arg -eq "-r" -or $arg -eq "--release") {
+        $BuildType = "release"
+        if (($i + 1 -lt $args.Count) -and ($args[$i + 1] -match "^(trace|debug|info|warn|error)$")) {
+            $LogLevel = $args[$i + 1]
+            $i++
         }
-        "^(-l|--log)$" {
-            if ($i + 1 -lt $args.Count) { $LogLevel = $args[$i + 1]; $i++ }
-            break
+    } elseif ($arg -eq "-l" -or $arg -eq "--log") {
+        if ($i + 1 -lt $args.Count) {
+            $LogLevel = $args[$i + 1]
+            $i++
         }
-        "^(-b|--bundle)$"  { $NoBundle = $false; break }
-        "^(--rebuild)$"    { $ForceRebuild = $true; break }
-        "^(-t|--test)$"    { $RunTests = $true; break }
-        "^(-h|--help)$" {
-            Write-Host "Usage: .\run-windows.ps1 [OPTIONS]"
-            Write-Host ""
-            Write-Host "Options:"
-            Write-Host "  -d, --debug [LEVEL]     Build and run in debug mode (foreground)"
-            Write-Host "  -r, --release [LEVEL]   Build and run in release mode (background tray)"
-            Write-Host "  -l, --log LEVEL         Set log level (trace, debug, info, warn, error)"
-            Write-Host "  -b, --bundle            Create installer bundle before running"
-            Write-Host "  --rebuild               Force rebuild before running"
-            Write-Host "  -t, --test              Run tests before building"
-            Write-Host "  -h, --help              Show this help message"
-            Write-Host ""
-            Write-Host "Examples:"
-            Write-Host "  .\run-windows.ps1 -d                   # Debug build, run in foreground"
-            Write-Host "  .\run-windows.ps1 -d debug             # Debug build with debug logs"
-            Write-Host "  .\run-windows.ps1 -r                   # Release build, run in tray"
-            Write-Host "  .\run-windows.ps1 --rebuild -d         # Force rebuild then run debug"
-            exit 0
-        }
-        "^(trace|debug|info|warn|error)$" { $LogLevel = $arg; break }
-        default {
-            Write-Host "Unknown option: $arg" -ForegroundColor Red
-            Write-Host "Use -h or --help for usage information" -ForegroundColor Red
-            exit 1
-        }
+    } elseif ($arg -eq "-b" -or $arg -eq "--bundle") {
+        $NoBundle = $false
+    } elseif ($arg -eq "--rebuild") {
+        $ForceRebuild = $true
+    } elseif ($arg -eq "-t" -or $arg -eq "--test") {
+        $RunTests = $true
+    } elseif ($arg -eq "-h" -or $arg -eq "--help") {
+        Write-Host "Usage: .\run-windows.ps1 [OPTIONS]"
+        Write-Host ""
+        Write-Host "Options:"
+        Write-Host "  -d, --debug [LEVEL]     Build and run in debug mode (foreground)"
+        Write-Host "  -r, --release [LEVEL]   Build and run in release mode (background tray)"
+        Write-Host "  -l, --log LEVEL         Set log level (trace, debug, info, warn, error)"
+        Write-Host "  -b, --bundle            Create installer bundle before running"
+        Write-Host "  --rebuild               Force rebuild before running"
+        Write-Host "  -t, --test              Run tests before building"
+        Write-Host "  -h, --help              Show this help message"
+        Write-Host ""
+        Write-Host "Examples:"
+        Write-Host "  .\run-windows.ps1 -d"
+        Write-Host "  .\run-windows.ps1 -d debug"
+        Write-Host "  .\run-windows.ps1 -r"
+        Write-Host "  .\run-windows.ps1 --rebuild -d"
+        exit 0
+    } elseif ($arg -match "^(trace|debug|info|warn|error)$") {
+        $LogLevel = $arg
+    } else {
+        Write-Host "Unknown option: $arg" -ForegroundColor Red
+        Write-Host "Use -h or --help for usage information" -ForegroundColor Red
+        exit 1
     }
 
     $i++
@@ -76,9 +76,6 @@ if ($LogLevel -notmatch "^(trace|debug|info|warn|error)$") {
 
 Write-Host "Build Type: $BuildType" -ForegroundColor Green
 Write-Host "Log Level:  $LogLevel" -ForegroundColor Green
-$BundleStatus = 'disabled'
-if (-not $NoBundle) { $BundleStatus = 'enabled' }
-Write-Host "Bundling:   $BundleStatus" -ForegroundColor Green
 Write-Host ""
 
 # Check if running on Windows
@@ -102,24 +99,24 @@ if ($RunTests) {
     Write-Host ""
 }
 
-# Check if binary exists
+# Check if binary exists; build if needed
 $BinaryPath = "$ProjectRoot\src-tauri\target\$BuildType\print-cloud-client.exe"
 
+$NeedsBuild = $false
 if (-not (Test-Path $BinaryPath)) {
-    Write-Host "Binary not found — building first..." -ForegroundColor Yellow
+    Write-Host "Binary not found -- building first..." -ForegroundColor Yellow
     $NeedsBuild = $true
 } elseif ($ForceRebuild) {
     Write-Host "Forcing rebuild..." -ForegroundColor Yellow
     $NeedsBuild = $true
 } else {
     Write-Host "Using existing binary" -ForegroundColor Green
-    $NeedsBuild = $false
 }
 
 if ($NeedsBuild) {
     $BuildFlags = @()
     if ($BuildType -eq "debug") { $BuildFlags += "-d" }
-    if (-not $NoBundle)         { $BuildFlags += "-b" }
+    if (-not $NoBundle) { $BuildFlags += "-b" }
 
     Write-Host ""
     Write-Host "=== Building application ===" -ForegroundColor Cyan
@@ -131,7 +128,6 @@ Write-Host "=== Starting application ===" -ForegroundColor Cyan
 
 # Debug mode: run in the foreground so output is visible in the terminal.
 # Release mode: run in the background (app lives in the system tray after login).
-#   Log output goes to the rolling log file — open it separately if needed.
 if ($BuildType -eq "debug") {
     Write-Host "Running debug binary in foreground..." -ForegroundColor Green
     & $BinaryPath --verbosity $LogLevel
