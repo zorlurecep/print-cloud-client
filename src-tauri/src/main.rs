@@ -3,7 +3,6 @@
 //! This is the main entry point for the application.
 //! It parses command-line arguments and delegates to lib::run().
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![cfg_attr(
     all(not(debug_assertions), target_os = "windows"),
     windows_subsystem = "windows"
