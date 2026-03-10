@@ -8,19 +8,19 @@ mod config;
 pub use config::AppConfig;
 
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
+use crate::api::transfer::ActiveTransfer;
 use crate::connection::Connection;
-use crate::hardware::printer::PrinterMonitor;
+use crate::crypto::keys::DeviceKeyPair;
+use crate::printer::{PrinterBackend, PrinterMonitor};
+use crate::protocol::OutgoingMessage;
+use crate::scale::types::ScaleState;
+use ed25519_dalek::VerifyingKey;
 
-/// Backend mode for printer operations
-#[derive(Debug, Clone, PartialEq)]
-pub enum PrinterBackendMode {
-    /// Use the platform-specific backend (macOS, Windows, etc.)
-    Platform,
-    /// Use the mock backend for testing
-    Mock,
-}
+/// Shared token store for the auth bridge server.
+/// The server is started once and this store is polled by `poll_for_token`.
+pub type AuthBridgeTokenStore = Arc<Mutex<Option<String>>>;
 
 /// Connection status state machine.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,39 +77,74 @@ pub struct AppState {
     /// Authentication token (if authenticated)
     pub auth_token: RwLock<Option<String>>,
 
+    /// Unix timestamp (seconds) when the current token was issued or last refreshed.
+    /// Used to proactively refresh before the JWT exp claim is hit.
+    pub token_issued_at: RwLock<Option<u64>>,
+
     /// Application configuration
     pub config: RwLock<AppConfig>,
 
     /// Printer monitor for detecting printer changes
     pub printer_monitor: PrinterMonitor,
 
-    /// Current printer backend mode (platform or mock)
-    pub printer_backend_mode: RwLock<PrinterBackendMode>,
+    /// Printer backend -- single shared instance used for all printer operations
+    pub printer_backend: Arc<dyn PrinterBackend>,
+
+    /// Scale connection and streaming state
+    pub scale: Arc<RwLock<ScaleState>>,
+
+    /// In-progress binary file transfer (at most one at a time)
+    pub active_transfer: Arc<Mutex<Option<ActiveTransfer>>>,
+
+    /// Token store shared with the auth bridge server (started once at app init).
+    pub auth_bridge_token: AuthBridgeTokenStore,
+
+    /// Device asymmetric key pair -- Ed25519 for signing, X25519 for decryption.
+    /// Generated once on first run and persisted in the OS keychain.
+    pub device_key_pair: Arc<DeviceKeyPair>,
+
+    /// Current PCS Ed25519 verifying key used to authenticate inbound WS messages.
+    /// Initialised from the compiled-in constant; updated at startup by fetching
+    /// `{pcs_http_url}/.well-known/pubkey` so key rotation doesn't require a rebuild.
+    pub pcs_verifying_key: RwLock<VerifyingKey>,
 }
 
 impl AppState {
-    /// Create a new AppState with the given connection and default config.
-    pub fn new(connection: Arc<dyn Connection>) -> Self {
+    /// Create a new AppState with custom configuration.
+    pub fn with_config(
+        connection: Arc<dyn Connection>,
+        config: AppConfig,
+        device_key_pair: DeviceKeyPair,
+        pcs_verifying_key: VerifyingKey,
+    ) -> Self {
+        let backend = crate::printer::create_backend();
+
+        let poll_interval = std::time::Duration::from_secs(config.printer_monitor_interval_secs);
+
         Self {
             connection,
             connection_status: RwLock::new(ConnectionStatus::default()),
             auth_token: RwLock::new(None),
-            config: RwLock::new(AppConfig::default()),
-            printer_monitor: PrinterMonitor::new(crate::hardware::printer::create_backend()),
-            printer_backend_mode: RwLock::new(PrinterBackendMode::Platform),
+            token_issued_at: RwLock::new(None),
+            config: RwLock::new(config),
+            printer_monitor: PrinterMonitor::new(Arc::clone(&backend), poll_interval),
+            printer_backend: backend,
+            scale: Arc::new(RwLock::new(ScaleState::default())),
+            active_transfer: Arc::new(Mutex::new(None)),
+            auth_bridge_token: Arc::new(Mutex::new(None)),
+            device_key_pair: Arc::new(device_key_pair),
+            pcs_verifying_key: RwLock::new(pcs_verifying_key),
         }
     }
 
-    /// Create a new AppState with custom configuration.
-    pub fn with_config(connection: Arc<dyn Connection>, config: AppConfig) -> Self {
-        Self {
-            connection,
-            connection_status: RwLock::new(ConnectionStatus::default()),
-            auth_token: RwLock::new(None),
-            config: RwLock::new(config),
-            printer_monitor: PrinterMonitor::new(crate::hardware::printer::create_backend()),
-            printer_backend_mode: RwLock::new(PrinterBackendMode::Platform),
-        }
+    /// Replace the in-memory PCS verifying key with a freshly fetched one.
+    pub async fn update_pcs_verifying_key(&self, key: VerifyingKey) {
+        *self.pcs_verifying_key.write().await = key;
+    }
+
+    /// Return a copy of the current PCS verifying key.
+    pub async fn get_pcs_verifying_key(&self) -> VerifyingKey {
+        *self.pcs_verifying_key.read().await
     }
 
     /// Update the connection status.
@@ -123,10 +158,22 @@ impl AppState {
         self.connection_status.read().await.clone()
     }
 
-    /// Set the authentication token.
+    /// Set the authentication token and record when it was issued.
     pub async fn set_auth_token(&self, token: Option<String>) {
-        let mut current = self.auth_token.write().await;
-        *current = token;
+        let has_token = token.is_some();
+        {
+            let mut current = self.auth_token.write().await;
+            *current = token;
+        }
+        let mut issued = self.token_issued_at.write().await;
+        *issued = if has_token {
+            Some(std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0))
+        } else {
+            None
+        };
     }
 
     /// Get the authentication token.
@@ -134,23 +181,54 @@ impl AppState {
         self.auth_token.read().await.clone()
     }
 
-    /// Get the server URL from config.
-    pub async fn get_server_url(&self) -> String {
-        self.config.read().await.server_url.clone()
+    /// Seconds since the current token was issued (or refreshed). None if no token.
+    pub async fn token_age_secs(&self) -> Option<u64> {
+        let issued = *self.token_issued_at.read().await;
+        issued.map(|t| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs().saturating_sub(t))
+                .unwrap_or(0)
+        })
     }
 
-    /// Toggle the printer backend mode between Platform and Mock.
-    pub async fn toggle_printer_backend(&self) -> PrinterBackendMode {
-        let mut mode = self.printer_backend_mode.write().await;
-        *mode = match *mode {
-            PrinterBackendMode::Platform => PrinterBackendMode::Mock,
-            PrinterBackendMode::Mock => PrinterBackendMode::Platform,
-        };
-        mode.clone()
+    /// Get the auth service base URL from config.
+    pub async fn get_auth_base_url(&self) -> String {
+        self.config.read().await.auth_base_url.clone()
     }
 
-    /// Get the current printer backend mode.
-    pub async fn get_printer_backend_mode(&self) -> PrinterBackendMode {
-        self.printer_backend_mode.read().await.clone()
+    /// Returns true if the token is past 80% of its expected TTL and should be refreshed proactively.
+    pub async fn should_proactive_refresh(&self) -> bool {
+        let token_ttl_secs = self.config.read().await.token_ttl_secs;
+        let threshold = (token_ttl_secs as f64 * 0.8) as u64;
+        match self.token_age_secs().await {
+            Some(age) => age >= threshold,
+            None => false,
+        }
+    }
+
+    /// Get the WebSocket URL from config.
+    pub async fn get_ws_url(&self) -> String {
+        self.config.read().await.ws_url()
+    }
+
+    /// Get the auth URL from config.
+    pub async fn get_auth_url(&self) -> String {
+        self.config.read().await.auth_url()
+    }
+
+    /// Sign `msg` with the device Ed25519 key and send it over the WebSocket.
+    ///
+    /// This is the **only** method that should be used to send outbound messages.
+    /// It wraps the message in a [`crate::crypto::signing::SignedMessage`] envelope
+    /// before handing the JSON string to the transport layer.
+    ///
+    /// To add payload encryption for a specific message type in the future,
+    /// encrypt the payload inside [`crate::crypto::signing::sign_outgoing`] before
+    /// the signature is computed -- no call-site changes required.
+    pub async fn send_signed_message(&self, msg: OutgoingMessage) -> Result<(), String> {
+        let json =
+            crate::crypto::signing::sign_outgoing(&msg, &self.device_key_pair.ed25519_signing_key);
+        self.connection.send_message(json).await.map(|_| ())
     }
 }

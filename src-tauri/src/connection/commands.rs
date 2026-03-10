@@ -2,26 +2,54 @@
 //!
 //! These commands are exposed to the frontend via Tauri's IPC.
 
-use tracing::debug;
 use tauri::AppHandle;
+use tauri::Manager;
+use tracing::{debug, info, warn};
 
 use crate::state::{AppState, ConnectionStatus};
 
-/// Get a unique machine identifier based on MAC address
-fn get_machine_id() -> String {
-    // Try to get the primary MAC address
-    match mac_address::get_mac_address() {
-        Ok(Some(addr)) => {
-            // Format: mac-AA:BB:CC:DD:EE:FF
-            format!("mac-{}", addr)
-        }
-        _ => {
-            // Fallback to hostname if MAC address unavailable
-            std::env::var("COMPUTERNAME")
-                .or_else(|_| std::env::var("HOSTNAME"))
-                .unwrap_or_else(|_| "unknown-device".to_string())
+/// Read or create the stable machine UUID from `<data_dir>/machine_id`.
+///
+/// Extracted so both `lib.rs` startup (for key derivation) and the Tauri command
+/// layer can share the same logic without needing an `AppHandle`.
+pub fn read_or_create_machine_id(data_dir: &std::path::Path) -> String {
+    let path = data_dir.join("machine_id");
+
+    if let Ok(existing) = std::fs::read_to_string(&path) {
+        let id = existing.trim().to_string();
+        if !id.is_empty() {
+            return id;
         }
     }
+
+    let new_id = uuid::Uuid::new_v4().to_string();
+    let _ = std::fs::create_dir_all(data_dir);
+    if let Err(e) = std::fs::write(&path, &new_id) {
+        warn!("Failed to persist machine_id: {}", e);
+    }
+    new_id
+}
+
+/// Get a stable unique machine identifier, persisted as a UUID in the app data directory.
+/// On first run the UUID is generated and written to `<app_data>/machine_id`; subsequent
+/// runs read and return the same value.
+pub(crate) fn get_machine_id(app: &AppHandle) -> String {
+    match app.path().app_data_dir() {
+        Ok(data_dir) => read_or_create_machine_id(&data_dir),
+        Err(_) => {
+            warn!("Could not resolve app data dir; using ephemeral machine ID");
+            uuid::Uuid::new_v4().to_string()
+        }
+    }
+}
+
+/// Get the human-readable device name to report to the cloud service.
+/// Uses the system hostname (works correctly for GUI/Tauri processes on all platforms).
+pub(crate) fn get_device_name() -> String {
+    hostname::get()
+        .ok()
+        .and_then(|h| h.into_string().ok())
+        .unwrap_or_else(|| "Unknown".to_string())
 }
 
 #[tauri::command]
@@ -29,18 +57,25 @@ pub async fn connect(app: AppHandle, state: tauri::State<'_, AppState>) -> Resul
     debug!("Connect command received");
 
     // Update status to connecting
-    state.set_connection_status(ConnectionStatus::Connecting).await;
+    state
+        .set_connection_status(ConnectionStatus::Connecting)
+        .await;
 
     // Get server URL from config
-    let url = state.get_server_url().await;
+    let url = state.get_ws_url().await;
+    info!("[WS] Connecting to server: {}", url);
 
     match state.connection.connect(&url, &app).await {
         Ok(result) => {
-            state.set_connection_status(ConnectionStatus::Connected).await;
+            state
+                .set_connection_status(ConnectionStatus::Connected)
+                .await;
             Ok(result)
         }
         Err(e) => {
-            state.set_connection_status(ConnectionStatus::Error(e.clone())).await;
+            state
+                .set_connection_status(ConnectionStatus::Error(e.clone()))
+                .await;
             Err(e)
         }
     }
@@ -55,77 +90,28 @@ pub async fn connect_with_token(
     debug!("Connect with token command received");
 
     // Update status to connecting
-    state.set_connection_status(ConnectionStatus::Connecting).await;
+    state
+        .set_connection_status(ConnectionStatus::Connecting)
+        .await;
 
     // Get server URL from config
-    let url = state.get_server_url().await;
+    let url = state.get_ws_url().await;
+    info!("[WS] Connecting to server with authentication: {}", url);
 
-    // Connect to WebSocket
+    // Store token so it can be sent once the server's welcome message arrives
+    state.set_auth_token(Some(token)).await;
+    state
+        .set_connection_status(ConnectionStatus::Authenticating)
+        .await;
+
+    // Connect to WebSocket -- auth is sent from handle_welcome on receipt of "welcome"
     match state.connection.connect(&url, &app).await {
-        Ok(_) => {
-            // Send AUTH message with token (lowercase to match server)
-            let auth_message = serde_json::json!({
-                "type": "auth",
-                "payload": {
-                    "token": token,
-                    "deviceName": std::env::var("COMPUTERNAME")
-                        .or_else(|_| std::env::var("HOSTNAME"))
-                        .unwrap_or_else(|_| "Unknown".to_string()),
-                    "machineId": get_machine_id()
-                }
-            });
-
-            let auth_str = serde_json::to_string(&auth_message)
-                .map_err(|e| format!("Failed to serialize auth message: {}", e))?;
-
-            state.connection.send_message(auth_str).await?;
-
-            state.set_connection_status(ConnectionStatus::Connected).await;
-
-            // Send printer list after successful connection
-            let connection = state.connection.clone();
-            let mode = state.get_printer_backend_mode().await;
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
-                // Get the printer backend
-                let backend = crate::api::printer::get_backend_for_mode(&mode);
-
-                // List printers from the backend
-                if let Ok(printers) = backend.list_printers() {
-                    // Convert to the format expected by cloud service
-                    let printer_list: Vec<serde_json::Value> = printers
-                        .iter()
-                        .map(|p| {
-                            serde_json::json!({
-                                "osId": p.name,
-                                "name": p.name,
-                                "driver": serde_json::Value::Null,
-                                "status": format!("{:?}", p.state),
-                                "isDefault": p.is_default
-                            })
-                        })
-                        .collect();
-
-                    // Send printer list through WebSocket
-                    let message = serde_json::json!({
-                        "type": "printer_list",
-                        "payload": {
-                            "printers": printer_list
-                        }
-                    });
-
-                    if let Err(e) = connection.send_message(message.to_string()).await {
-                        tracing::warn!("Failed to send printer list after connection: {}", e);
-                    } else {
-                        tracing::info!("Printer list sent to cloud service after connection");
-                    }
-                }
-            });
-
-            Ok("Connected with authentication".to_string())
-        }
+        Ok(_) => Ok("Connected with authentication".to_string()),
         Err(e) => {
-            state.set_connection_status(ConnectionStatus::Error(e.clone())).await;
+            state.set_auth_token(None).await;
+            state
+                .set_connection_status(ConnectionStatus::Error(e.clone()))
+                .await;
             Err(e)
         }
     }
@@ -133,47 +119,53 @@ pub async fn connect_with_token(
 
 #[tauri::command]
 pub async fn poll_for_token(
-    max_attempts: u32,
-    interval_ms: u64,
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
 ) -> Result<String, String> {
     debug!("Poll for token command received");
 
-    use std::sync::Arc;
-    use tokio::sync::Mutex;
     use crate::api::auth_bridge;
 
-    // Create shared token storage
-    let token_store = Arc::new(Mutex::new(None));
-    let token_store_clone = token_store.clone();
+    // Clear any stale token from a previous login flow before starting to poll.
+    *state.auth_bridge_token.lock().await = None;
 
-    // Start auth bridge server in background
+    // Start the auth bridge server only once: if it is already listening on
+    // port 34521 this spawn will error and log, but the existing server is
+    // still functional and shares the same token store via AppState.
+    let token_store_for_server = state.auth_bridge_token.clone();
+    let _app = app.clone();
     tokio::spawn(async move {
-        if let Err(e) = auth_bridge::start_auth_bridge_server(token_store_clone).await {
-            tracing::error!("Auth bridge server error: {}", e);
+        if let Err(e) = auth_bridge::start_auth_bridge_server(token_store_for_server).await {
+            // "Address already in use" is expected on re-login; log at debug.
+            tracing::debug!("Auth bridge server: {}", e);
         }
     });
 
-    // Give server time to start
-    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+    // Give the server a moment to bind on first launch.
+    tokio::time::sleep(tokio::time::Duration::from_millis(300)).await;
 
-    // Poll for token
-    for attempt in 0..max_attempts {
-        debug!("Polling attempt {} of {}", attempt + 1, max_attempts);
-
-        let token_guard = token_store.lock().await;
+    // Poll indefinitely with exponential backoff until the browser delivers a token.
+    // Starts at 500 ms, doubles each attempt, caps at 5 s.
+    let mut attempt = 0u32;
+    loop {
+        let token_guard = state.auth_bridge_token.lock().await;
         if let Some(token) = token_guard.as_ref() {
             let token_value = token.clone();
-            drop(token_guard); // Release lock before returning
-            debug!("Token found!");
+            drop(token_guard);
+            info!(
+                "[HTTP] Auth bridge: token received after {} poll(s) (length={})",
+                attempt + 1,
+                token_value.len()
+            );
             return Ok(token_value);
         }
         drop(token_guard);
 
-        // Wait before next attempt
-        tokio::time::sleep(tokio::time::Duration::from_millis(interval_ms)).await;
+        attempt += 1;
+        let delay_ms = (500u64 * (1u64 << attempt.min(4))).min(5_000);
+        debug!("[HTTP] Auth bridge poll #{} -- waiting {}ms", attempt, delay_ms);
+        tokio::time::sleep(tokio::time::Duration::from_millis(delay_ms)).await;
     }
-
-    Err("Token not found within timeout period".to_string())
 }
 
 #[tauri::command]
@@ -184,7 +176,9 @@ pub async fn disconnect(
     debug!("Disconnect command received");
 
     let result = state.connection.disconnect(&app).await;
-    state.set_connection_status(ConnectionStatus::Disconnected).await;
+    state
+        .set_connection_status(ConnectionStatus::Disconnected)
+        .await;
     result
 }
 
@@ -194,7 +188,29 @@ pub async fn send_message(
     state: tauri::State<'_, AppState>,
 ) -> Result<String, String> {
     debug!("Send message command received");
-    state.connection.send_message(message).await
+
+    // Parse the raw JSON from the frontend, sign it, and forward.
+    let value: serde_json::Value =
+        serde_json::from_str(&message).map_err(|e| format!("Invalid JSON: {}", e))?;
+
+    let msg_type = value
+        .get("type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+
+    let payload = value
+        .get("payload")
+        .cloned()
+        .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+
+    let signed = crate::crypto::signing::sign_message(
+        &msg_type,
+        payload,
+        &state.device_key_pair.ed25519_signing_key,
+    );
+
+    state.connection.send_message(signed.to_json()).await
 }
 
 #[tauri::command]

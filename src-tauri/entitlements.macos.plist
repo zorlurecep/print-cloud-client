@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!--
+        Allow access to USB accessories (HID-class devices such as the DYMO scale).
+        Required on macOS 15 Sequoia and later, where Privacy & Security → Accessories
+        gates IOHIDManager access for all apps.
+    -->
+    <key>com.apple.security.device.usb</key>
+    <true/>
+
+    <!--
+        Needed for network connections (WebSocket to cloud backend).
+        Without this, outbound connections are blocked in a sandboxed context.
+    -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+
+</dict>
+</plist>

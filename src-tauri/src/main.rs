@@ -30,5 +30,6 @@ fn main() {
     let args = Args::parse();
     let log_level: String = args.log_level.into();
 
-    print_cloud_client::run(log_level);
+    let _guard = print_cloud_client::run(log_level);
+    drop(_guard); // explicit drop to flush log buffers before process exit
 }

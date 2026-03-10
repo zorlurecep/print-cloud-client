@@ -9,7 +9,7 @@ pub trait PrinterDiscovery: Send + Sync {
 }
 
 pub trait PrinterOperations: Send + Sync {
-    fn print_file(&self, printer_id: &str, pdf_path: &Path) -> Result<JobId>;
+    fn print_file(&self, printer_id: &str, file_path: &Path, mime_type: &str) -> Result<JobId>;
 }
 
 pub trait PrinterBackend: PrinterDiscovery + PrinterOperations + Send + Sync {}

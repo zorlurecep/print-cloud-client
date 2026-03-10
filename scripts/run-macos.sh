@@ -15,13 +15,13 @@ BUILD_TYPE="release"
 LOG_LEVEL="info"
 NO_BUNDLE=true
 FORCE_REBUILD=false
+RUN_TESTS=false
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
     case $1 in
         -d|--debug)
             BUILD_TYPE="debug"
-            # Check if next argument is a log level
             if [[ -n "$2" && ! "$2" =~ ^- ]]; then
                 LOG_LEVEL="$2"
                 shift
@@ -30,7 +30,6 @@ while [[ $# -gt 0 ]]; do
             ;;
         -r|--release)
             BUILD_TYPE="release"
-            # Check if next argument is a log level
             if [[ -n "$2" && ! "$2" =~ ^- ]]; then
                 LOG_LEVEL="$2"
                 shift
@@ -52,46 +51,44 @@ while [[ $# -gt 0 ]]; do
             FORCE_REBUILD=true
             shift
             ;;
+        -t|--test)
+            RUN_TESTS=true
+            shift
+            ;;
         -h|--help)
             echo "Usage: $0 [OPTIONS]"
             echo ""
             echo "Options:"
-            echo "  -d, --debug [LEVEL]     Run in debug mode (default log level: info)"
-            echo "  -r, --release [LEVEL]   Run in release mode (default log level: info)"
+            echo "  -d, --debug [LEVEL]     Build and run in debug mode (foreground)"
+            echo "  -r, --release [LEVEL]   Build and run in release mode (background tray)"
             echo "  -l, --log LEVEL         Set log level (trace, debug, info, warn, error)"
-            echo "  -b, --bundle            Create app bundle/installers (default: disabled)"
+            echo "  -b, --bundle            Create app bundle before running"
             echo "  --rebuild               Force rebuild before running"
+            echo "  -t, --test              Run tests before building"
             echo "  -h, --help              Show this help message"
             echo ""
             echo "Examples:"
-            echo "  $0                      # Run existing binary (fastest)"
-            echo "  $0 -d                   # Run debug mode"
-            echo "  $0 -d trace             # Debug with trace logs"
-            echo "  $0 --rebuild            # Force rebuild then run"
-            echo "  $0 -d -b trace          # Debug with bundle and trace logs"
+            echo "  $0 -d                   # Debug build, run in foreground"
+            echo "  $0 -d debug             # Debug build with debug logs"
+            echo "  $0 -r                   # Release build, run in tray (background)"
+            echo "  $0 --rebuild -d         # Force rebuild then run debug"
             exit 0
             ;;
-        *)
-            # Try to interpret as log level if previous arg was -d or -r
-            case "$1" in
-                trace|debug|info|warn|error)
-                    LOG_LEVEL="$1"
-                    ;;
-                *)
-                    echo -e "${RED}Unknown option or invalid log level: $1${NC}"
-                    echo "Use -h or --help for usage information"
-                    exit 1
-                    ;;
-            esac
+        trace|debug|info|warn|error)
+            LOG_LEVEL="$1"
             shift
+            ;;
+        *)
+            echo -e "${RED}Unknown option: $1${NC}"
+            echo "Use -h or --help for usage information"
+            exit 1
             ;;
     esac
 done
 
 # Validate log level
 case "$LOG_LEVEL" in
-    trace|debug|info|warn|error)
-        ;;
+    trace|debug|info|warn|error) ;;
     *)
         echo -e "${RED}Invalid log level: $LOG_LEVEL${NC}"
         echo "Valid levels: trace, debug, info, warn, error"
@@ -99,13 +96,9 @@ case "$LOG_LEVEL" in
         ;;
 esac
 
-echo "Build Type: $BUILD_TYPE"
-echo "Log Level: $LOG_LEVEL"
-if [ "$NO_BUNDLE" = true ]; then
-    echo "Bundling: disabled (default)"
-else
-    echo "Bundling: enabled"
-fi
+echo "Build Type:  $BUILD_TYPE"
+echo "Log Level:   $LOG_LEVEL"
+echo "Bundling:    $([ "$NO_BUNDLE" = true ] && echo "disabled" || echo "enabled")"
 echo ""
 
 # Check if running on macOS
@@ -119,45 +112,56 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
 
-# Check if binary exists
-BINARY_PATH="src-tauri/target/$BUILD_TYPE/print-cloud-client"
-NEEDS_BUILD=false
+# Run tests if requested
+if [ "$RUN_TESTS" = true ]; then
+    echo "=== Running tests ==="
+    cd src-tauri
+    cargo test
+    cd "$PROJECT_ROOT"
+    echo -e "${GREEN}All tests passed${NC}"
+    echo ""
+fi
+
+# Check if binary exists and whether a build is needed
+BINARY_PATH="$PROJECT_ROOT/src-tauri/target/$BUILD_TYPE/print-cloud-client"
 
 if [ ! -f "$BINARY_PATH" ]; then
+    echo -e "${YELLOW}Binary not found — building first...${NC}"
     NEEDS_BUILD=true
-    echo "Binary not found. Building..."
 elif [ "$FORCE_REBUILD" = true ]; then
+    echo -e "${YELLOW}Forcing rebuild...${NC}"
     NEEDS_BUILD=true
-    echo "Forcing rebuild..."
 else
-    echo "Using existing binary"
+    echo -e "${GREEN}Using existing binary${NC}"
+    NEEDS_BUILD=false
 fi
 
 if [ "$NEEDS_BUILD" = true ]; then
     BUILD_FLAGS=""
-    if [ "$BUILD_TYPE" = "debug" ]; then
-        BUILD_FLAGS="-d"
-    fi
-    if [ "$NO_BUNDLE" = false ]; then
-        BUILD_FLAGS="$BUILD_FLAGS -b"
-    fi
-
+    [ "$BUILD_TYPE" = "debug" ] && BUILD_FLAGS="$BUILD_FLAGS -d"
+    [ "$NO_BUNDLE" = false ] && BUILD_FLAGS="$BUILD_FLAGS -b"
+    echo ""
     echo "=== Building application ==="
-    ./scripts/build-macos.sh $BUILD_FLAGS
+    "$SCRIPT_DIR/build-macos.sh" $BUILD_FLAGS
 fi
 
 echo ""
 echo "=== Starting application ==="
-cd src-tauri
 
+# Always use the cargo binary directly — it exists after any build (bundled or not)
+# and accepts --verbosity. Never use `open` on a .app — it cannot pass CLI arguments.
+
+# Debug mode: run in the foreground so stdout/stderr are visible in the terminal.
+# Release mode: run in the background (app lives in the system tray after login).
+#   Log output goes to the rolling log file — tail it separately if needed.
 if [ "$BUILD_TYPE" = "debug" ]; then
-    RUST_LOG="$LOG_LEVEL" cargo tauri dev
+    echo -e "${GREEN}Running debug binary in foreground...${NC}"
+    "$BINARY_PATH" --verbosity "$LOG_LEVEL"
 else
-    # For release builds, run the built app directly
-    if [ -d "../src-tauri/target/release/bundle/macos/Print Cloud Client.app" ]; then
-        RUST_LOG="$LOG_LEVEL" open "../src-tauri/target/release/bundle/macos/Print Cloud Client.app"
-    else
-        echo -e "${YELLOW}Release app not found. Running tauri dev...${NC}"
-        RUST_LOG="$LOG_LEVEL" cargo tauri dev
-    fi
+    LOG_DIR="$HOME/Library/Application Support/com.printcloud.client/logs"
+    echo -e "${GREEN}Running release binary in background (system tray)...${NC}"
+    echo "Logs: $LOG_DIR"
+    echo "      tail -f \"$LOG_DIR/print-cloud-client.log.\$(date +%Y-%m-%d)\""
+    "$BINARY_PATH" --verbosity "$LOG_LEVEL" &
+    disown
 fi

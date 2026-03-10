@@ -1,62 +1,68 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import type { PrinterInfo, DiagnosticsResult } from '../types';
 
-interface PrinterResponse {
-  name: string;
-  is_default: boolean;
-  state: string;
-  uuid: string | null;
+interface TestPrintState {
+  isPrinting: boolean;
+  jobId: string | null;
+  error: string;
 }
 
 interface DebugPrinterProps {
   onBack: () => void;
 }
 
-interface BackendToggleResponse {
-  current_mode: string;
-  message: string;
-}
-
 const DebugPrinter: React.FC<DebugPrinterProps> = ({ onBack }) => {
-  const [printers, setPrinters] = useState<PrinterResponse[]>([]);
-  const [defaultPrinter, setDefaultPrinter] = useState<PrinterResponse | null>(null);
+  const [printers, setPrinters] = useState<PrinterInfo[]>([]);
+  const [defaultPrinter, setDefaultPrinter] = useState<PrinterInfo | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
-  const [testPrintError, setTestPrintError] = useState<string>('');
-  const [currentBackend, setCurrentBackend] = useState<string>('Platform');
-  const [isTogglingBackend, setIsTogglingBackend] = useState<boolean>(false);
+  const [selectedPrinter, setSelectedPrinter] = useState<string>('');
+  const [testPrint, setTestPrint] = useState<TestPrintState>({ isPrinting: false, jobId: null, error: '' });
+  const [customFile, setCustomFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [diagnosticsResult, setDiagnosticsResult] = useState<DiagnosticsResult | null>(null);
+  const [isCollectingDiagnostics, setIsCollectingDiagnostics] = useState<boolean>(false);
+  const [diagnosticsError, setDiagnosticsError] = useState<string>('');
 
   useEffect(() => {
     loadPrinters();
-    getBackendMode();
   }, []);
-
-  const getBackendMode = async () => {
-    try {
-      console.log('Debug UI: Calling get_printer_backend_mode...');
-      const mode = await invoke<string>('get_printer_backend_mode');
-      console.log('Debug UI: Current backend mode:', mode);
-      setCurrentBackend(mode);
-    } catch (err: unknown) {
-      console.error('Debug UI: Failed to get backend mode:', err);
-    }
-  };
 
   const loadPrinters = async () => {
     setIsRefreshing(true);
     setError('');
     try {
-      console.log('Debug UI: Calling list_printers...');
-      const printerList = await invoke<PrinterResponse[]>('list_printers');
-      console.log('Debug UI: Received printers:', printerList);
+      const printerList = await invoke<PrinterInfo[]>('list_printers');
       setPrinters(printerList);
+      if (!selectedPrinter && printerList.length > 0) {
+        const def = printerList.find(p => p.is_default);
+        setSelectedPrinter(def?.name ?? printerList[0].name);
+      }
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err);
       setError(`Failed to load printers: ${errorMsg}`);
-      console.error('Debug UI: Failed to load printers:', errorMsg);
     } finally {
       setIsRefreshing(false);
+    }
+  };
+
+  const handleTestPrint = async () => {
+    if (!selectedPrinter) return;
+    setTestPrint({ isPrinting: true, jobId: null, error: '' });
+    try {
+      let jobId: string;
+      if (customFile) {
+        const buffer = await customFile.arrayBuffer();
+        const fileBytes = Array.from(new Uint8Array(buffer));
+        jobId = await invoke<string>('print_custom_file', { printerName: selectedPrinter, fileBytes });
+      } else {
+        jobId = await invoke<string>('test_print', { printerName: selectedPrinter });
+      }
+      setTestPrint({ isPrinting: false, jobId, error: '' });
+    } catch (err: unknown) {
+      setTestPrint({ isPrinting: false, jobId: null, error: err instanceof Error ? err.message : String(err) });
     }
   };
 
@@ -64,67 +70,38 @@ const DebugPrinter: React.FC<DebugPrinterProps> = ({ onBack }) => {
     setIsLoading(true);
     setError('');
     try {
-      console.log('Debug UI: Calling get_default_printer...');
-      const printer = await invoke<PrinterResponse | null>('get_default_printer');
-      console.log('Debug UI: Received default printer:', printer);
+      const printer = await invoke<PrinterInfo | null>('get_default_printer');
       setDefaultPrinter(printer);
-      if (!printer) {
-        setError('No default printer found');
-      }
+      if (!printer) setError('No default printer found');
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err);
       setError(`Failed to get default printer: ${errorMsg}`);
-      console.error('Debug UI: Failed to get default printer:', errorMsg);
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleTestPrint = async () => {
-    setIsLoading(true);
-    setTestPrintError('');
+  const handleCollectDiagnostics = async () => {
+    setIsCollectingDiagnostics(true);
+    setDiagnosticsError('');
+    setDiagnosticsResult(null);
     try {
-      console.log('Debug UI: Calling test_print...');
-      await invoke<string>('test_print');
+      const result = await invoke<DiagnosticsResult>('collect_printer_diagnostics');
+      setDiagnosticsResult(result);
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err);
-      setTestPrintError(errorMsg);
-      console.log('Debug UI: test_print returned expected error:', errorMsg);
+      setDiagnosticsError(`Failed to collect diagnostics: ${errorMsg}`);
     } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleToggleBackend = async () => {
-    setIsTogglingBackend(true);
-    try {
-      console.log('Debug UI: Toggling printer backend...');
-      const response = await invoke<BackendToggleResponse>('toggle_printer_backend');
-      console.log('Debug UI: Backend toggled:', response);
-      setCurrentBackend(response.current_mode);
-      setError(response.message);
-      // Refresh printers after toggling backend
-      await new Promise(resolve => setTimeout(resolve, 500));
-      loadPrinters();
-    } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      setError(`Failed to toggle backend: ${errorMsg}`);
-      console.error('Debug UI: Failed to toggle backend:', errorMsg);
-    } finally {
-      setIsTogglingBackend(false);
+      setIsCollectingDiagnostics(false);
     }
   };
 
   const getStateColor = (state: string): string => {
-    switch (state.toLowerCase()) {
-      case 'idle':
-        return 'var(--success-color)';
-      case 'processing':
-        return '#fbbf24';
-      case 'stopped':
-        return 'var(--error-color)';
-      default:
-        return 'var(--text-secondary)';
+    switch (state) {
+      case 'Idle':       return 'var(--success-color)';
+      case 'Processing': return '#fbbf24';
+      case 'Stopped':    return 'var(--error-color)';
+      default:           return 'var(--text-secondary)';
     }
   };
 
@@ -132,34 +109,16 @@ const DebugPrinter: React.FC<DebugPrinterProps> = ({ onBack }) => {
     <div className="debug-container">
       <header>
         <h1>Printer Backend Debug</h1>
-        <p className="subtitle">Testing new printer backend</p>
       </header>
 
       <main>
-        {/* Back Button */}
         <div className="card">
           <button onClick={onBack} className="secondary-btn">
             ← Back to Main
           </button>
         </div>
 
-        {/* Backend Toggle Section */}
-        <div className="card">
-          <h2>Printer Backend</h2>
-          <div className="backend-info">
-            <span className="backend-label">Current Backend:</span>
-            <span className="backend-value">{currentBackend}</span>
-          </div>
-          <button
-            onClick={handleToggleBackend}
-            disabled={isTogglingBackend}
-            className="primary-btn"
-          >
-            {isTogglingBackend ? 'Switching...' : `Switch to ${currentBackend === 'Mock' ? 'Platform' : 'Mock'} Backend`}
-          </button>
-        </div>
-
-        {/* List Printers Section */}
+        {/* List Printers */}
         <div className="card">
           <div className="card-header">
             <h2>List Printers</h2>
@@ -187,7 +146,7 @@ const DebugPrinter: React.FC<DebugPrinterProps> = ({ onBack }) => {
                   </div>
                   <div className="debug-detail-row">
                     <span className="debug-label">UUID:</span>
-                    <span className="debug-value mono">{printer.uuid || 'null'}</span>
+                    <span className="debug-value mono">{printer.uuid ?? 'null'}</span>
                   </div>
                   <div className="debug-detail-row">
                     <span className="debug-label">State:</span>
@@ -198,13 +157,106 @@ const DebugPrinter: React.FC<DebugPrinterProps> = ({ onBack }) => {
                       {printer.state}
                     </span>
                   </div>
+                  <div className="debug-detail-row">
+                    <span className="debug-label">Model:</span>
+                    <span className="debug-value">{printer.make_and_model || '—'}</span>
+                  </div>
+                  <div className="debug-detail-row">
+                    <span className="debug-label">URI:</span>
+                    <span className="debug-value mono" style={{ fontSize: '0.85em', wordBreak: 'break-all' }}>
+                      {printer.device_uri || '—'}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>
           )}
         </div>
 
-        {/* Get Default Printer Section */}
+        {/* Test Print */}
+        <div className="card">
+          <h2>Test Print</h2>
+          <p className="subtitle">Send a test page to a printer</p>
+
+          <div className="printer-select-wrapper">
+            <select
+              value={selectedPrinter}
+              onChange={e => setSelectedPrinter(e.target.value)}
+              className="printer-select"
+              disabled={printers.length === 0 || testPrint.isPrinting}
+            >
+              {printers.length === 0 && <option value="">No printers found</option>}
+              {printers.map(p => (
+                <option key={p.name} value={p.name}>
+                  {p.name}{p.is_default ? ' (Default)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Optional custom file */}
+          <div style={{ marginTop: '0.75rem' }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              style={{ display: 'none' }}
+              onChange={e => setCustomFile(e.target.files?.[0] ?? null)}
+            />
+            <div className="button-row">
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={testPrint.isPrinting}
+                className="secondary-btn"
+              >
+                {customFile ? 'Change File' : 'Choose PDF…'}
+              </button>
+              {customFile && (
+                <button
+                  onClick={() => { setCustomFile(null); if (fileInputRef.current) fileInputRef.current.value = ''; }}
+                  className="secondary-btn"
+                  disabled={testPrint.isPrinting}
+                >
+                  ✕ Clear
+                </button>
+              )}
+            </div>
+            {customFile && (
+              <p style={{ marginTop: '0.4rem', fontSize: '0.85em', color: 'var(--text-secondary)' }}>
+                {customFile.name} ({(customFile.size / 1024).toFixed(1)} KB)
+              </p>
+            )}
+            {!customFile && (
+              <p style={{ marginTop: '0.4rem', fontSize: '0.85em', color: 'var(--text-secondary)' }}>
+                No file selected — will send built-in test page
+              </p>
+            )}
+          </div>
+
+          <button
+            onClick={handleTestPrint}
+            disabled={testPrint.isPrinting || !selectedPrinter}
+            className="primary-btn"
+            style={{ marginTop: '0.75rem' }}
+          >
+            {testPrint.isPrinting ? 'Printing...' : customFile ? `Print "${customFile.name}"` : 'Send Test Page'}
+          </button>
+
+          {testPrint.error && (
+            <div className="error-message" style={{ marginTop: '0.75rem' }}>{testPrint.error}</div>
+          )}
+          {testPrint.jobId && !testPrint.error && (
+            <div className="debug-result-box" style={{ marginTop: '0.75rem' }}>
+              <div className="result-title">Job Submitted</div>
+              <div className="debug-detail-row">
+                <span className="debug-label">Job ID:</span>
+                <span className="debug-value mono">{testPrint.jobId}</span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Get Default Printer */}
         <div className="card">
           <h2>Get Default Printer</h2>
           <button
@@ -224,7 +276,7 @@ const DebugPrinter: React.FC<DebugPrinterProps> = ({ onBack }) => {
               </div>
               <div className="debug-detail-row">
                 <span className="debug-label">UUID:</span>
-                <span className="debug-value mono">{defaultPrinter.uuid || 'null'}</span>
+                <span className="debug-value mono">{defaultPrinter.uuid ?? 'null'}</span>
               </div>
               <div className="debug-detail-row">
                 <span className="debug-label">State:</span>
@@ -235,26 +287,46 @@ const DebugPrinter: React.FC<DebugPrinterProps> = ({ onBack }) => {
                   {defaultPrinter.state}
                 </span>
               </div>
+              <div className="debug-detail-row">
+                <span className="debug-label">Model:</span>
+                <span className="debug-value">{defaultPrinter.make_and_model || '—'}</span>
+              </div>
             </div>
           )}
         </div>
 
-        {/* Test Print Section */}
+        {/* Printer Diagnostics */}
         <div className="card">
-          <h2>Test Print Command</h2>
-          <p className="subtitle">Currently not implemented in backend</p>
+          <h2>Printer Diagnostics</h2>
           <button
-            onClick={handleTestPrint}
-            disabled={isLoading}
+            onClick={handleCollectDiagnostics}
+            disabled={isCollectingDiagnostics}
             className="primary-btn"
           >
-            {isLoading ? 'Testing...' : 'Test Print'}
+            {isCollectingDiagnostics ? 'Collecting...' : 'Collect Diagnostics'}
           </button>
 
-          {testPrintError && (
-            <div className="debug-result-box error">
-              <div className="result-title">Expected Error:</div>
-              <div className="error-text">{testPrintError}</div>
+          {diagnosticsError && (
+            <div className="error-message">{diagnosticsError}</div>
+          )}
+
+          {diagnosticsResult && (
+            <div className="debug-result-box">
+              <div className="result-title">Diagnostics Collected Successfully!</div>
+              <div className="debug-detail-row">
+                <span className="debug-label">File Path:</span>
+                <span className="debug-value mono" style={{ fontSize: '0.85em', wordBreak: 'break-all' }}>
+                  {diagnosticsResult.file_path}
+                </span>
+              </div>
+              <div className="debug-detail-row">
+                <span className="debug-label">Printers Found:</span>
+                <span className="debug-value">{diagnosticsResult.printer_count}</span>
+              </div>
+              <div className="debug-detail-row">
+                <span className="debug-label">Collection Time:</span>
+                <span className="debug-value">{diagnosticsResult.collection_duration_ms}ms</span>
+              </div>
             </div>
           )}
         </div>

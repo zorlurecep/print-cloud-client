@@ -13,6 +13,7 @@ NC='\033[0m' # No Color
 # Parse command line arguments
 BUILD_TYPE="release"
 NO_BUNDLE=true
+RUN_TESTS=false
 while [[ $# -gt 0 ]]; do
     case $1 in
         -d|--debug)
@@ -27,6 +28,10 @@ while [[ $# -gt 0 ]]; do
             NO_BUNDLE=false
             shift
             ;;
+        -t|--test)
+            RUN_TESTS=true
+            shift
+            ;;
         -h|--help)
             echo "Usage: $0 [OPTIONS]"
             echo ""
@@ -34,18 +39,21 @@ while [[ $# -gt 0 ]]; do
             echo "  -d, --debug      Build in debug mode"
             echo "  -r, --release    Build in release mode (default)"
             echo "  -b, --bundle     Create app bundle/installers (default: disabled)"
+            echo "  -t, --test       Run tests before building"
             echo "  -h, --help       Show this help message"
             echo ""
             echo "Examples:"
             echo "  $0              # Release build without bundle"
             echo "  $0 -d           # Debug build without bundle"
+            echo "  $0 -t           # Run tests then release build"
+            echo "  $0 -d -t        # Run tests then debug build"
             echo "  $0 -b           # Release build with bundle"
             echo "  $0 -d -b        # Debug build with bundle"
             exit 0
             ;;
         *)
             echo -e "${RED}Unknown option: $1${NC}"
-            echo "Usage: $0 [-d|--debug] [-r|--release] [-b|--bundle] [-h|--help]"
+            echo "Usage: $0 [-d|--debug] [-r|--release] [-b|--bundle] [-t|--test] [-h|--help]"
             exit 1
             ;;
     esac
@@ -56,6 +64,9 @@ if [ "$NO_BUNDLE" = true ]; then
     echo "Bundling: disabled (default)"
 else
     echo "Bundling: enabled"
+fi
+if [ "$RUN_TESTS" = true ]; then
+    echo "Tests: enabled"
 fi
 echo ""
 
@@ -101,6 +112,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
 
+# Run tests if requested
+if [ "$RUN_TESTS" = true ]; then
+    echo ""
+    echo "=== Running tests ==="
+    cd src-tauri
+    cargo test
+    echo -e "${GREEN}✓ All tests passed${NC}"
+    cd ..
+fi
+
 echo ""
 echo "=== Installing frontend dependencies ==="
 cd src
@@ -113,6 +134,10 @@ cd ..
 
 echo ""
 echo "=== Building Tauri application ==="
+# cargo tauri build must run from src-tauri/ (where Cargo.toml lives).
+# Tauri's cargo plugin automatically runs beforeBuildCommand from the project root
+# (one level up from src-tauri/), so "cd src && npm run build" in tauri.conf.json
+# is correct even though we cd into src-tauri/ here.
 cd src-tauri
 
 BUILD_ARGS=""
@@ -121,10 +146,8 @@ if [ "$BUILD_TYPE" = "debug" ]; then
 fi
 
 if [ "$NO_BUNDLE" = false ]; then
-    # Only pass --bundles flag when bundling is enabled
     cargo tauri build $BUILD_ARGS
 else
-    # Use --no-bundle flag to skip bundling entirely
     cargo tauri build $BUILD_ARGS --no-bundle
 fi
 
@@ -135,16 +158,16 @@ echo ""
 if [ "$NO_BUNDLE" = true ]; then
     echo "Binary location:"
     if [ "$BUILD_TYPE" = "debug" ]; then
-        echo "  - Binary: src-tauri/target/debug/Print\ Cloud\ Client"
+        echo "  $PROJECT_ROOT/src-tauri/target/debug/Print Cloud Client"
     else
-        echo "  - Binary: src-tauri/target/release/Print\ Cloud\ Client"
+        echo "  $PROJECT_ROOT/src-tauri/target/release/Print Cloud Client"
     fi
 else
-    echo "Build artifacts location:"
+    echo "Build artifacts:"
     if [ "$BUILD_TYPE" = "debug" ]; then
-        echo "  - App Bundle: src-tauri/target/debug/bundle/macos/"
+        echo "  App Bundle: $PROJECT_ROOT/src-tauri/target/debug/bundle/macos/"
     else
-        echo "  - App Bundle: src-tauri/target/release/bundle/macos/"
-        echo "  - DMG Installer: src-tauri/target/release/bundle/dmg/"
+        echo "  App Bundle: $PROJECT_ROOT/src-tauri/target/release/bundle/macos/"
+        echo "  DMG:        $PROJECT_ROOT/src-tauri/target/release/bundle/dmg/"
     fi
 fi

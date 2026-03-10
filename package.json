@@ -7,7 +7,13 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "run:mac": "src-tauri/target/release/print-cloud-client",
+    "run:mac:debug": "src-tauri/target/debug/print-cloud-client",
+    "run:win": "src-tauri\\target\\release\\print-cloud-client.exe",
+    "run:win:debug": "src-tauri\\target\\debug\\print-cloud-client.exe",
+    "run:linux": "src-tauri/target/release/print-cloud-client",
+    "run:linux:debug": "src-tauri/target/debug/print-cloud-client"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

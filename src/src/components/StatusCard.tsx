@@ -1,49 +1,45 @@
 import React from 'react';
+import type { ConnectionStatus } from '../types';
 
 interface StatusCardProps {
-    connectionStatus: 'connected' | 'disconnected' | 'connecting' | 'error' | 'authenticating';
-    platform: string;
-    printJobStatus?: string;
+  connectionStatus: ConnectionStatus;
+  platform: string;
+  printJobStatus?: string;
 }
 
 const StatusCard: React.FC<StatusCardProps> = ({ connectionStatus, platform, printJobStatus }) => {
-    let statusText = 'Disconnected';
-    let statusClass = 'status-badge disconnected';
+  const statusMap: Record<ConnectionStatus, { text: string; cls: string }> = {
+    connected:     { text: 'Connected',     cls: 'connected' },
+    disconnected:  { text: 'Disconnected',  cls: 'disconnected' },
+    connecting:    { text: 'Connecting',    cls: 'connecting' },
+    authenticating:{ text: 'Authenticating',cls: 'connecting' },
+    reconnecting:  { text: 'Reconnecting',  cls: 'connecting' },
+    failed:        { text: 'Failed',        cls: 'error' },
+    error:         { text: 'Error',         cls: 'error' },
+  };
 
-    if (connectionStatus === 'connected') {
-        statusText = 'Connected';
-        statusClass = 'status-badge connected';
-    } else if (connectionStatus === 'connecting') {
-        statusText = 'Connecting';
-        statusClass = 'status-badge connecting';
-    } else if (connectionStatus === 'authenticating') {
-        statusText = 'Authenticating';
-        statusClass = 'status-badge connecting';
-    } else if (connectionStatus === 'error') {
-        statusText = 'Error';
-        statusClass = 'status-badge error';
-    }
+  const { text, cls } = statusMap[connectionStatus] ?? { text: connectionStatus, cls: 'disconnected' };
 
-    return (
-        <div className="card status-card">
-            <div className="status-row">
-                <span>Connection</span>
-                <span className={statusClass}>{statusText}</span>
-            </div>
-            <div className="status-row">
-                <span>Platform</span>
-                <span id="platform-info">{platform}</span>
-            </div>
-            {printJobStatus && (
-                <div className="status-row">
-                    <span>Print Job</span>
-                    <span className={`status-badge ${printJobStatus === 'success' ? 'connected' : printJobStatus === 'error' ? 'error' : 'disconnected'}`}>
-                        {printJobStatus}
-                    </span>
-                </div>
-            )}
+  return (
+    <div className="card status-card">
+      <div className="status-row">
+        <span>Connection</span>
+        <span className={`status-badge ${cls}`}>{text}</span>
+      </div>
+      <div className="status-row">
+        <span>Platform</span>
+        <span id="platform-info">{platform}</span>
+      </div>
+      {printJobStatus && (
+        <div className="status-row">
+          <span>Print Job</span>
+          <span className={`status-badge ${printJobStatus === 'success' ? 'connected' : printJobStatus === 'error' ? 'error' : 'disconnected'}`}>
+            {printJobStatus}
+          </span>
         </div>
-    );
+      )}
+    </div>
+  );
 };
 
 export default StatusCard;
