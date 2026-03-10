@@ -52,19 +52,47 @@ pub struct AppConfig {
 
 impl Default for AppConfig {
     fn default() -> Self {
+        // Every value is baked in at compile time by build.rs reading resources/config.json
+        // and emitting cargo:rustc-env=PCC_* variables consumed by option_env!() here.
+        // Changing config.json requires a rebuild; the hard-coded literals below are the
+        // production fallbacks used only if config.json was absent at build time.
         Self {
-            auth_base_url: "https://main.ats.yoa-lab.com".to_string(),
-            ws_base_url: "https://main.pcs.yoa-lab.com".to_string(),
-            max_reconnect_attempts: 0,
-            reconnect_delay_secs: 5,
-            heartbeat_interval_secs: 30,
-            connection_timeout_secs: 10,
-            file_transfer_timeout_secs: 60,
-            printer_monitor_interval_secs: 5,
-            scale_reconnect_interval_ms: 5000,
-            token_ttl_secs: 3600, // 1 hour default — match TOKEN_EXPIRY_HOURS
-            transfer_retention_hours: 1,
-            transfer_cleanup_interval_minutes: 15,
+            auth_base_url: option_env!("PCC_AUTH_BASE_URL")
+                .unwrap_or("https://main.ats.yoa-lab.com")
+                .to_string(),
+            ws_base_url: option_env!("PCC_WS_BASE_URL")
+                .unwrap_or("https://main.pcs.yoa-lab.com")
+                .to_string(),
+            max_reconnect_attempts: option_env!("PCC_MAX_RECONNECT_ATTEMPTS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0),
+            reconnect_delay_secs: option_env!("PCC_RECONNECT_DELAY_SECS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5),
+            heartbeat_interval_secs: option_env!("PCC_HEARTBEAT_INTERVAL_SECS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30),
+            connection_timeout_secs: option_env!("PCC_CONNECTION_TIMEOUT_SECS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(10),
+            file_transfer_timeout_secs: option_env!("PCC_FILE_TRANSFER_TIMEOUT_SECS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(60),
+            printer_monitor_interval_secs: option_env!("PCC_PRINTER_MONITOR_INTERVAL_SECS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5),
+            scale_reconnect_interval_ms: option_env!("PCC_SCALE_RECONNECT_INTERVAL_MS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5000),
+            token_ttl_secs: option_env!("PCC_TOKEN_TTL_SECS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(3600),
+            transfer_retention_hours: option_env!("PCC_TRANSFER_RETENTION_HOURS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1),
+            transfer_cleanup_interval_minutes: option_env!("PCC_TRANSFER_CLEANUP_INTERVAL_MINUTES")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(15),
         }
     }
 }

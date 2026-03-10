@@ -6,41 +6,39 @@ Write-Host ""
 
 # Parse command line arguments
 $BuildType = "release"
-$NoBundle = $true
+$NoBundle  = $true
+$RunTests  = $false
 
 $i = 0
 while ($i -lt $args.Count) {
     $arg = $args[$i]
 
     switch -Regex ($arg) {
-        "^(-d|--debug)$" {
-            $BuildType = "debug"
-        }
-        "^(-r|--release)$" {
-            $BuildType = "release"
-        }
-        "^(-b|--bundle)$" {
-            $NoBundle = $false
-        }
+        "^(-d|--debug)$"   { $BuildType = "debug" }
+        "^(-r|--release)$" { $BuildType = "release" }
+        "^(-b|--bundle)$"  { $NoBundle = $false }
+        "^(-t|--test)$"    { $RunTests = $true }
         "^(-h|--help)$" {
             Write-Host "Usage: .\build-windows.ps1 [OPTIONS]"
             Write-Host ""
             Write-Host "Options:"
             Write-Host "  -d, --debug      Build in debug mode"
             Write-Host "  -r, --release    Build in release mode (default)"
-            Write-Host "  -b, --bundle     Create app bundle/installers (default: disabled)"
+            Write-Host "  -b, --bundle     Create installer bundle (default: disabled)"
+            Write-Host "  -t, --test       Run tests before building"
             Write-Host "  -h, --help       Show this help message"
             Write-Host ""
             Write-Host "Examples:"
-            Write-Host "  .\build-windows.ps1              # Release build without bundle"
-            Write-Host "  .\build-windows.ps1 -d           # Debug build without bundle"
-            Write-Host "  .\build-windows.ps1 -b           # Release build with bundle"
-            Write-Host "  .\build-windows.ps1 -d -b        # Debug build with bundle"
+            Write-Host "  .\build-windows.ps1              # Release build"
+            Write-Host "  .\build-windows.ps1 -d           # Debug build"
+            Write-Host "  .\build-windows.ps1 -b           # Release build with installer"
+            Write-Host "  .\build-windows.ps1 -d -b        # Debug build with installer"
+            Write-Host "  .\build-windows.ps1 -t           # Run tests then release build"
             exit 0
         }
         default {
-            Write-Host "Unknown option: $_" -ForegroundColor Red
-            Write-Host "Usage: .\build-windows.ps1 [-d|--debug] [-r|--release] [-b|--bundle] [-h|--help]" -ForegroundColor Red
+            Write-Host "Unknown option: $arg" -ForegroundColor Red
+            Write-Host "Usage: .\build-windows.ps1 [-d|--debug] [-r|--release] [-b|--bundle] [-t|--test] [-h|--help]" -ForegroundColor Red
             exit 1
         }
     }
@@ -49,11 +47,8 @@ while ($i -lt $args.Count) {
 }
 
 Write-Host "Build Type: $BuildType" -ForegroundColor Green
-if ($NoBundle) {
-    Write-Host "Bundling: disabled (default)" -ForegroundColor Green
-} else {
-    Write-Host "Bundling: enabled" -ForegroundColor Green
-}
+Write-Host "Bundling:   $(if ($NoBundle) { 'disabled' } else { 'enabled' })" -ForegroundColor Green
+Write-Host "Tests:      $(if ($RunTests) { 'enabled' } else { 'disabled' })" -ForegroundColor Green
 Write-Host ""
 
 # Check if running on Windows
@@ -62,17 +57,10 @@ if ($env:OS -ne "Windows_NT") {
     exit 1
 }
 
-# Function to check if a command exists
+# Helper: check if a command exists
 function Test-Command {
     param([string]$Command)
-    try {
-        if (Get-Command $Command -ErrorAction SilentlyContinue) {
-            return $true
-        }
-    } catch {
-        return $false
-    }
-    return $false
+    return [bool](Get-Command $Command -ErrorAction SilentlyContinue)
 }
 
 # Check for Rust
@@ -84,8 +72,7 @@ if (-not (Test-Command "cargo")) {
     Remove-Item $rustupInit -Force
     $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 }
-$rustVersion = rustc --version
-Write-Host "[OK] Rust: $rustVersion" -ForegroundColor Green
+Write-Host "[OK] Rust: $(rustc --version)" -ForegroundColor Green
 
 # Check for Node.js
 if (-not (Test-Command "node")) {
@@ -94,57 +81,55 @@ if (-not (Test-Command "node")) {
     Write-Host "Or run: .\scripts\install-deps-windows.ps1" -ForegroundColor Red
     exit 1
 }
-$nodeVersion = node --version
-Write-Host "[OK] Node.js: $nodeVersion" -ForegroundColor Green
+Write-Host "[OK] Node.js: $(node --version)" -ForegroundColor Green
 
 # Check for npm
 if (-not (Test-Command "npm")) {
     Write-Host "Error: npm is not installed." -ForegroundColor Red
     exit 1
 }
-$npmVersion = npm --version
-Write-Host "[OK] npm: $npmVersion" -ForegroundColor Green
+Write-Host "[OK] npm: $(npm --version)" -ForegroundColor Green
 
 # Check for Visual Studio Build Tools
 $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$hasBuildTools = $false
-
 if (Test-Path $vsWhere) {
     $vsInstalls = & $vsWhere -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
-    if ($vsInstalls) {
-        $hasBuildTools = $true
+    if (-not $vsInstalls) {
+        Write-Host "Error: Visual Studio Build Tools not found." -ForegroundColor Red
+        Write-Host "Run: .\scripts\install-deps-windows.ps1" -ForegroundColor Red
+        exit 1
     }
-}
-
-if (-not $hasBuildTools) {
-    Write-Host "Error: Visual Studio Build Tools not found." -ForegroundColor Red
-    Write-Host "Please run: .\scripts\install-deps-windows.ps1" -ForegroundColor Red
-    Write-Host "Or install Visual Studio Build Tools from:" -ForegroundColor Red
-    Write-Host "  https://visualstudio.microsoft.com/visual-cpp-build-tools/" -ForegroundColor Red
+} else {
+    Write-Host "Error: Visual Studio installer not found." -ForegroundColor Red
+    Write-Host "Run: .\scripts\install-deps-windows.ps1" -ForegroundColor Red
     exit 1
 }
 Write-Host "[OK] Visual Studio Build Tools" -ForegroundColor Green
 
-# Install Tauri CLI if not present
-$tauriInstalled = $false
-try {
-    $null = cargo tauri --version 2>$null
-    $tauriInstalled = $true
-} catch {
-    $tauriInstalled = $false
-}
-
+# Check for Tauri CLI
+$tauriInstalled = $null -ne (cargo tauri --version 2>$null)
 if (-not $tauriInstalled) {
     Write-Host "Installing Tauri CLI..." -ForegroundColor Yellow
     cargo install tauri-cli
 }
-Write-Host "[OK] Tauri CLI installed" -ForegroundColor Green
+Write-Host "[OK] Tauri CLI" -ForegroundColor Green
 
-# Get script directory and project root
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+# Resolve paths
+$ScriptDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ProjectRoot = Split-Path -Parent $ScriptDir
 Set-Location $ProjectRoot
 
+# Run tests if requested
+if ($RunTests) {
+    Write-Host ""
+    Write-Host "=== Running tests ===" -ForegroundColor Cyan
+    Push-Location src-tauri
+    cargo test
+    Pop-Location
+    Write-Host "[OK] All tests passed" -ForegroundColor Green
+}
+
+# Install and build frontend
 Write-Host ""
 Write-Host "=== Installing frontend dependencies ===" -ForegroundColor Cyan
 Set-Location src
@@ -153,24 +138,20 @@ npm install
 Write-Host ""
 Write-Host "=== Building frontend ===" -ForegroundColor Cyan
 npm run build
-Set-Location ..
+Set-Location $ProjectRoot
 
+# Build Tauri app
+# cargo tauri build must run from src-tauri/ (where Cargo.toml lives).
+# Tauri's cargo plugin runs beforeBuildCommand from the project root automatically.
 Write-Host ""
 Write-Host "=== Building Tauri application ===" -ForegroundColor Cyan
 Push-Location src-tauri
 
 $BuildArgs = @()
-if ($BuildType -eq "debug") {
-    $BuildArgs += "--debug"
-}
-
-if ($NoBundle) {
-    # Use --no-bundle flag to skip bundling entirely
-    $BuildArgs += "--no-bundle"
-}
+if ($BuildType -eq "debug") { $BuildArgs += "--debug" }
+if ($NoBundle)              { $BuildArgs += "--no-bundle" }
 
 cargo tauri build @BuildArgs
-
 Pop-Location
 
 Write-Host ""
@@ -180,18 +161,17 @@ Write-Host ""
 if ($NoBundle) {
     Write-Host "Binary location:"
     if ($BuildType -eq "debug") {
-        Write-Host "  - Executable: src-tauri\target\debug\Print Cloud Client.exe"
+        Write-Host "  $ProjectRoot\src-tauri\target\debug\print-cloud-client.exe"
     } else {
-        Write-Host "  - Executable: src-tauri\target\release\Print Cloud Client.exe"
+        Write-Host "  $ProjectRoot\src-tauri\target\release\print-cloud-client.exe"
     }
 } else {
-    Write-Host "Build artifacts location:"
+    Write-Host "Build artifacts:"
     if ($BuildType -eq "debug") {
-        Write-Host "  - Executable: src-tauri\target\debug\Print Cloud Client.exe"
-        Write-Host "  - Debug symbols: src-tauri\target\debug\"
+        Write-Host "  Executable: $ProjectRoot\src-tauri\target\debug\print-cloud-client.exe"
     } else {
-        Write-Host "  - Executable: src-tauri\target\release\Print Cloud Client.exe"
-        Write-Host "  - MSI Installer: src-tauri\target\release\bundle\msi\"
-        Write-Host "  - NSIS Installer: src-tauri\target\release\bundle\nsis\"
+        Write-Host "  Executable:      $ProjectRoot\src-tauri\target\release\print-cloud-client.exe"
+        Write-Host "  MSI Installer:   $ProjectRoot\src-tauri\target\release\bundle\msi\"
+        Write-Host "  NSIS Installer:  $ProjectRoot\src-tauri\target\release\bundle\nsis\"
     }
 }

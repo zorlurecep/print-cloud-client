@@ -1,4 +1,5 @@
 use chrono::Local;
+use tauri::Manager;
 use tracing::info;
 
 use crate::connection::commands::get_machine_id;
@@ -11,12 +12,36 @@ pub fn greet(name: &str) -> String {
     format!("Hello, {}! [Client -> Service at {}]", name, timestamp)
 }
 
-/// Returns the configured auth service URL so the frontend can open the correct login page.
-/// The device ID is appended as a query parameter so the ATS can associate the login with this device.
+/// Returns the URL to open in the browser for the desktop login flow.
+///
+/// Opens the ATS frontend auth page (`/auth`) with the device's machineId as a query
+/// parameter. The ATS frontend detects the machineId, shows the login form, and after
+/// a successful login delivers the token directly to the local auth bridge
+/// (`http://127.0.0.1:34521/auth`) — no callback parameter needed.
 #[tauri::command]
 pub async fn get_auth_url(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<String, String> {
-    let base_url = state.get_auth_url().await;
+    let auth_base = state.get_auth_url().await;
     let device_id = get_machine_id(&app);
-    let separator = if base_url.contains('?') { '&' } else { '?' };
-    Ok(format!("{}{}machineId={}", base_url, separator, device_id))
+    Ok(format!(
+        "{}/auth?machineId={}",
+        auth_base.trim_end_matches('/'),
+        device_id,
+    ))
+}
+
+/// Returns "release" in production builds, "dev" in debug builds.
+/// Used by the frontend to decide which UI to render.
+#[tauri::command]
+pub fn get_app_mode() -> &'static str {
+    if cfg!(debug_assertions) { "dev" } else { "release" }
+}
+
+/// Hides the main window. Called by the frontend after a successful login in release mode.
+#[tauri::command]
+pub fn hide_window(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("main") {
+        window.hide().map_err(|e| e.to_string())?;
+        info!("[TRAY] Main window hidden after login");
+    }
+    Ok(())
 }

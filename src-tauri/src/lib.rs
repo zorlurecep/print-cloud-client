@@ -16,6 +16,7 @@ pub mod printer;
 pub mod protocol;
 pub mod scale;
 pub mod state;
+pub mod tray;
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -66,7 +67,7 @@ pub fn app_log_dir() -> std::path::PathBuf {
 /// to ensure the file appender flushes all buffered log records on exit.
 pub fn run(log_level_arg: String) -> WorkerGuard {
     // Install the ring crypto provider for rustls before any TLS code runs.
-    // Required because multiple crates (tokio-tungstenite, axum-server, reqwest)
+    // Required because multiple crates (tokio-tungstenite, reqwest)
     // all use rustls and rustls 0.23+ requires an explicit default provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
 
@@ -115,6 +116,8 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
             // API commands
             api::general::greet,
             api::general::get_auth_url,
+            api::general::get_app_mode,
+            api::general::hide_window,
             // Printer commands
             api::printer::list_printers,
             api::printer::get_default_printer,
@@ -144,21 +147,24 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
                 log_level_arg
             );
 
-            // Load config from the bundled resources/config.json.
-            // Edit that file in the repo to change server addresses without recompiling.
-            let resource_dir = app.path().resource_dir().unwrap_or_else(|_| {
-                warn!("Could not determine resource directory — using default config");
-                std::path::PathBuf::from("resources")
-            });
-            // In dev builds, resource_dir() points to target/debug/ where resources aren't copied.
-            // Fall back to the source resources/ directory so config.json is always picked up.
+            // Config loading strategy:
+            //
+            // Release builds: URLs are baked into Default::default() at compile time from
+            // resources/config.json (via build.rs → option_env!). No file I/O at runtime —
+            // the binary is fully self-contained.
+            //
+            // Dev builds: load from the source resources/config.json at runtime so you can
+            // change URLs without recompiling (fast iteration against localhost).
+            #[cfg(not(debug_assertions))]
+            let config = state::AppConfig::default();
+
             #[cfg(debug_assertions)]
-            let resource_dir = if !resource_dir.join("config.json").exists() {
-                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources")
-            } else {
-                resource_dir
+            let config = {
+                let src_resources = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("resources");
+                state::AppConfig::from_resource_dir(&src_resources)
             };
-            let config = state::AppConfig::from_resource_dir(&resource_dir);
+
             info!(
                 "Config loaded — ws_url: {}, auth_url: {}",
                 config.ws_url(),
@@ -271,17 +277,40 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
             // Start the transfer temp file cleanup task.
             api::transfer_cleanup::start_cleanup_task(app.handle().clone());
 
+            // In release builds: set up the system tray and run in the background.
+            // On macOS, switch to "accessory" activation policy so the app has no
+            // dock icon — the menu-bar tray icon is the only entry point.
+            #[cfg(not(debug_assertions))]
+            {
+                #[cfg(target_os = "macos")]
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+                if let Err(e) = tray::setup_tray(app.handle()) {
+                    error!("[TRAY] Failed to initialise system tray: {}", e);
+                }
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
-                let app = window.app_handle().clone();
-                tauri::async_runtime::block_on(async move {
-                    let state = app.state::<AppState>();
-                    if let Err(e) = state.connection.disconnect(&app).await {
-                        warn!("Failed to disconnect cleanly on close: {}", e);
-                    }
-                });
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                #[cfg(not(debug_assertions))]
+                {
+                    // Release: hide instead of exit so the app keeps running in the tray.
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                #[cfg(debug_assertions)]
+                {
+                    let _ = api; // suppress unused warning in dev
+                    let app = window.app_handle().clone();
+                    tauri::async_runtime::block_on(async move {
+                        let state = app.state::<AppState>();
+                        if let Err(e) = state.connection.disconnect(&app).await {
+                            warn!("Failed to disconnect cleanly on close: {}", e);
+                        }
+                    });
+                }
             }
         })
         .run(tauri::generate_context!())
