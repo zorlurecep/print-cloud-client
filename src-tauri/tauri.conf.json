@@ -11,10 +11,7 @@
   },
   "bundle": {
     "active": true,
-    "resources": [
-      "resources/certs/cert.pem",
-      "resources/certs/key.pem"
-    ],
+    "resources": [],
     "macOS": {
       "entitlements": "entitlements.macos.plist"
     }
