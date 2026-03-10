@@ -53,7 +53,7 @@ impl From<LogLevel> for String {
 ///
 /// - macOS:   ~/Library/Application Support/<bundle-id>/logs
 /// - Windows: %APPDATA%\<bundle-id>\logs
-fn app_log_dir() -> std::path::PathBuf {
+pub fn app_log_dir() -> std::path::PathBuf {
     const BUNDLE_ID: &str = "com.printcloud.client";
     dirs::data_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
