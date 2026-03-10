@@ -11,9 +11,7 @@
   },
   "bundle": {
     "active": true,
-    "resources": [
-      "resources/*"
-    ],
+    "resources": [],
     "macOS": {
       "entitlements": "entitlements.macos.plist"
     }
@@ -32,7 +30,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://localhost:3000 wss://localhost:3000 http://localhost:34521 ws://localhost:3001 ws://*.pcs.yoa-lab.com wss://*.pcs.yoa-lab.com https://*.pcs.yoa-lab.com http://*.ats.yoa-lab.com https://*.ats.yoa-lab.com",
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://localhost:3000 wss://localhost:3000 http://localhost:34521 http://127.0.0.1:34521ws://localhost:3001 ws://*.pcs.yoa-lab.com wss://*.pcs.yoa-lab.com https://*.pcs.yoa-lab.com http://*.ats.yoa-lab.com https://*.ats.yoa-lab.com",
       "capabilities": [
         {
           "identifier": "default",

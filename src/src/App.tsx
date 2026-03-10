@@ -10,6 +10,7 @@ import DebugScale from './components/DebugScale';
 import type { ConnectionStatus, AuthResult, PrintSuccessEvent, PrintErrorEvent } from './types';
 
 function App() {
+  const [appMode, setAppMode] = useState<'dev' | 'release' | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
   const [platform, setPlatform] = useState<string>('Detecting...');
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -25,6 +26,11 @@ function App() {
     if (ua.includes('mac')) setPlatform('macOS');
     else if (ua.includes('win')) setPlatform('Windows');
     else setPlatform('Unknown');
+
+    // Determine build mode (release = minimal UI, dev = full debug UI)
+    invoke<string>('get_app_mode').then((mode) => {
+      setAppMode(mode as 'dev' | 'release');
+    });
 
     const unlistenFns: Array<() => void> = [];
 
@@ -71,6 +77,13 @@ function App() {
     return () => { unlistenFns.forEach(fn => fn()); };
   }, []);
 
+  // In release mode: hide window after successful login
+  useEffect(() => {
+    if (appMode === 'release' && isAuthenticated) {
+      invoke('hide_window').catch(console.error);
+    }
+  }, [appMode, isAuthenticated]);
+
   const handleLogin = async () => {
     setIsLoading(true);
     setLoginError('');
@@ -109,13 +122,51 @@ function App() {
     }
   };
 
-  if (showDebugUI) {
+  // Dev-only debug screens
+  if (appMode === 'dev' && showDebugUI) {
     return <DebugPrinter onBack={() => setShowDebugUI(false)} />;
   }
-  if (showScaleDebugUI) {
+  if (appMode === 'dev' && showScaleDebugUI) {
     return <DebugScale onBack={() => setShowScaleDebugUI(false)} />;
   }
 
+  // Release UI: login or authenticated state
+  if (appMode === 'release') {
+    return (
+      <div className="container">
+        <header>
+          <h1>Print Cloud Client</h1>
+          <p className="subtitle">Desktop Gateway</p>
+        </header>
+
+        <main>
+          <div className="card">
+            {isAuthenticated ? (
+              <div className="button-row">
+                <p className="response-text">Connected</p>
+                <button onClick={handleDisconnect} className="secondary-btn">
+                  Logout
+                </button>
+              </div>
+            ) : (
+              <>
+                {loginError && <div className="error-message">{loginError}</div>}
+                <button
+                  onClick={handleLogin}
+                  disabled={isLoading}
+                  className="primary-btn"
+                >
+                  {isLoading ? 'Waiting for login...' : 'Login'}
+                </button>
+              </>
+            )}
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // Dev UI: full debug interface (also shown while appMode is still loading)
   return (
     <div className="container">
       <header>

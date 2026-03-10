@@ -134,6 +134,10 @@ cd ..
 
 echo ""
 echo "=== Building Tauri application ==="
+# cargo tauri build must run from src-tauri/ (where Cargo.toml lives).
+# Tauri's cargo plugin automatically runs beforeBuildCommand from the project root
+# (one level up from src-tauri/), so "cd src && npm run build" in tauri.conf.json
+# is correct even though we cd into src-tauri/ here.
 cd src-tauri
 
 BUILD_ARGS=""
@@ -142,10 +146,8 @@ if [ "$BUILD_TYPE" = "debug" ]; then
 fi
 
 if [ "$NO_BUNDLE" = false ]; then
-    # Only pass --bundles flag when bundling is enabled
     cargo tauri build $BUILD_ARGS
 else
-    # Use --no-bundle flag to skip bundling entirely
     cargo tauri build $BUILD_ARGS --no-bundle
 fi
 
@@ -156,16 +158,16 @@ echo ""
 if [ "$NO_BUNDLE" = true ]; then
     echo "Binary location:"
     if [ "$BUILD_TYPE" = "debug" ]; then
-        echo "  - Binary: src-tauri/target/debug/Print\ Cloud\ Client"
+        echo "  $PROJECT_ROOT/src-tauri/target/debug/Print Cloud Client"
     else
-        echo "  - Binary: src-tauri/target/release/Print\ Cloud\ Client"
+        echo "  $PROJECT_ROOT/src-tauri/target/release/Print Cloud Client"
     fi
 else
-    echo "Build artifacts location:"
+    echo "Build artifacts:"
     if [ "$BUILD_TYPE" = "debug" ]; then
-        echo "  - App Bundle: src-tauri/target/debug/bundle/macos/"
+        echo "  App Bundle: $PROJECT_ROOT/src-tauri/target/debug/bundle/macos/"
     else
-        echo "  - App Bundle: src-tauri/target/release/bundle/macos/"
-        echo "  - DMG Installer: src-tauri/target/release/bundle/dmg/"
+        echo "  App Bundle: $PROJECT_ROOT/src-tauri/target/release/bundle/macos/"
+        echo "  DMG:        $PROJECT_ROOT/src-tauri/target/release/bundle/dmg/"
     fi
 fi
