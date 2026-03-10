@@ -1,13 +1,15 @@
 //! Log file utilities for the get_logs WebSocket handler.
 
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
-/// Resolve the application log directory via the AppHandle.
-pub fn get_log_dir(app: &AppHandle) -> PathBuf {
-    app.path()
-        .app_log_dir()
-        .unwrap_or_else(|_| PathBuf::from("."))
+/// Resolve the application log directory.
+///
+/// Uses the same path as the log writer initialised in `lib.rs`
+/// (`dirs::data_dir()/<bundle-id>/logs`) rather than Tauri's `app_log_dir()`
+/// which resolves to a different OS path on macOS.
+pub fn get_log_dir(_app: &AppHandle) -> PathBuf {
+    crate::app_log_dir()
 }
 
 /// Read the most recent log file and return up to `max_lines` trailing lines.
@@ -25,7 +27,9 @@ pub fn read_recent_logs(app: &AppHandle, max_lines: usize) -> Result<(Vec<String
         .filter(|e| {
             let name = e.file_name();
             let name_str = name.to_string_lossy();
-            name_str.starts_with("print-cloud-client") && name_str.ends_with(".log")
+            // rolling::daily produces "print-cloud-client.log.YYYY-MM-DD"
+            // (date appended as suffix, not .log extension)
+            name_str.starts_with("print-cloud-client")
         })
         .filter_map(|e| {
             let modified = e.metadata().ok()?.modified().ok()?;

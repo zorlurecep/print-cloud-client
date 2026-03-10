@@ -3,6 +3,7 @@
 //! Routes incoming WebSocket messages to domain-specific handlers.
 
 mod auth;
+mod diagnostics;
 mod logs;
 mod printer;
 mod scale;
@@ -33,7 +34,8 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
 
     match msg_type {
         "print_job" | "request_printers" | "auth_result" | "scale_read_request"
-        | "scale_stream_start" | "scale_stream_stop" | "get_logs" | "print_url_job" => {
+        | "scale_stream_start" | "scale_stream_stop" | "get_logs" | "get_diagnostics"
+        | "print_url_job" => {
             info!("[WS ←] Received | type=\"{}\"", msg_type);
         }
         _ => {
@@ -55,6 +57,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
         "file_transfer_end" => transfer::handle_file_transfer_end(app, message).await,
         "print_url_job" => url_job::handle_print_url_job(app, message).await,
         "get_logs" => logs::handle_get_logs(app, message).await,
+        "get_diagnostics" => diagnostics::handle_get_diagnostics(app).await,
         "heartbeat_ack" => {
             debug!("[WS ←] Heartbeat acknowledged by server");
             // Proactively refresh the token when it reaches 80% of its TTL,

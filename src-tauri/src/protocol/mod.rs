@@ -106,6 +106,16 @@ pub struct LogsResponse {
     pub error: Option<String>,
 }
 
+/// Diagnostics snapshot response.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiagnosticsResponse {
+    /// The full diagnostics snapshot, or None if collection failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<crate::printer::diagnostics::types::DiagnosticsSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 // ---------------------------------------------------------------------------
 // Outgoing message enum
 // ---------------------------------------------------------------------------
@@ -158,6 +168,11 @@ pub enum OutgoingMessage {
     /// Response to a `get_logs` request.
     LogsResponse {
         payload: LogsResponse,
+    },
+
+    /// Response to a `get_diagnostics` request.
+    DiagnosticsResponse {
+        payload: DiagnosticsResponse,
     },
 
     /// Job status update — sent after URL-based print jobs.
