@@ -130,7 +130,7 @@ fn send_printer_list_to_cloud(app_handle: &tauri::AppHandle, printers: Vec<Print
             state.get_connection_status().await,
             crate::state::ConnectionStatus::Connected
         ) {
-            tracing::debug!("[Monitor] WS not connected — skipping printer list send");
+            tracing::debug!("[Monitor] WS not connected -- skipping printer list send");
             return;
         }
         let msg = crate::protocol::OutgoingMessage::PrinterList {
@@ -188,31 +188,31 @@ fn log_printer_diff(known: &[PrinterInfo], current: &[PrinterInfo]) {
         if let Some(old) = known_map.get(p.name.as_str()) {
             if old.state != p.state {
                 tracing::info!(
-                    "[Monitor] Printer \"{}\" state: {:?} → {:?}",
+                    "[Monitor] Printer \"{}\" state: {:?} -> {:?}",
                     p.name, old.state, p.state
                 );
             }
             if old.is_default != p.is_default {
                 tracing::info!(
-                    "[Monitor] Printer \"{}\" default: {} → {}",
+                    "[Monitor] Printer \"{}\" default: {} -> {}",
                     p.name, old.is_default, p.is_default
                 );
             }
             if old.is_accepting_jobs != p.is_accepting_jobs {
                 tracing::info!(
-                    "[Monitor] Printer \"{}\" accepting_jobs: {} → {}",
+                    "[Monitor] Printer \"{}\" accepting_jobs: {} -> {}",
                     p.name, old.is_accepting_jobs, p.is_accepting_jobs
                 );
             }
             if old.state_message != p.state_message && !p.state_message.is_empty() {
                 tracing::info!(
-                    "[Monitor] Printer \"{}\" state_message: {:?} → {:?}",
+                    "[Monitor] Printer \"{}\" state_message: {:?} -> {:?}",
                     p.name, old.state_message, p.state_message
                 );
             }
             if old.state_reasons != p.state_reasons {
                 tracing::info!(
-                    "[Monitor] Printer \"{}\" state_reasons: {:?} → {:?}",
+                    "[Monitor] Printer \"{}\" state_reasons: {:?} -> {:?}",
                     p.name, old.state_reasons, p.state_reasons
                 );
             }

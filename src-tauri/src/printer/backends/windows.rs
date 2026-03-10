@@ -520,9 +520,9 @@ impl WindowsBackend {
     /// Returns `None` on any error so the check is always advisory (fail-open).
     ///
     /// Common values:
-    ///   "NT EMF 1.008" — proper GDI driver; converts GDI commands to printer language.
-    ///   "RAW"          — generic/passthrough driver; app must send printer-ready data.
-    ///   "XPS_PASS"     — XPS pipeline driver.
+    ///   "NT EMF 1.008" -- proper GDI driver; converts GDI commands to printer language.
+    ///   "RAW"          -- generic/passthrough driver; app must send printer-ready data.
+    ///   "XPS_PASS"     -- XPS pipeline driver.
     unsafe fn query_default_datatype(printer_id: &str) -> Option<String> {
         let printer_name_wide: Vec<u16> = printer_id
             .encode_utf16()
@@ -567,7 +567,7 @@ impl WindowsBackend {
     ///
     /// Returns `Err(DriverIncompatible)` for confirmed RAW drivers so the error
     /// propagates back to PCS with an actionable message.  Returns `Ok(())` for
-    /// anything else (including failures to query — fail-open).
+    /// anything else (including failures to query -- fail-open).
     fn check_driver_compatibility(printer_id: &str) -> Result<()> {
         let datatype = unsafe { Self::query_default_datatype(printer_id) };
 
@@ -634,8 +634,8 @@ impl WindowsBackend {
                 Ok(())
             }
             None => {
-                // Could not determine — fail open, let the print attempt proceed.
-                warn!("[Windows] Could not query driver data type for '{}' — proceeding anyway", printer_id);
+                // Could not determine -- fail open, let the print attempt proceed.
+                warn!("[Windows] Could not query driver data type for '{}' -- proceeding anyway", printer_id);
                 Ok(())
             }
         }

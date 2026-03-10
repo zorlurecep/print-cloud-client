@@ -1,7 +1,7 @@
 //! Wire protocol types.
 //!
 //! All WebSocket messages sent or received by this application are defined here.
-//! Canonical types are used everywhere — Tauri commands, Tauri events, and WebSocket
+//! Canonical types are used everywhere -- Tauri commands, Tauri events, and WebSocket
 //! messages all use the same structs. Consumers adapt to these types, not the other
 //! way around.
 //!
@@ -34,9 +34,9 @@ pub struct AuthPayload {
     pub token: String,
     pub device_name: String,
     pub machine_id: String,
-    /// Base64-encoded Ed25519 verifying (public) key — 32 bytes.
+    /// Base64-encoded Ed25519 verifying (public) key -- 32 bytes.
     pub ed25519_public_key: String,
-    /// Base64-encoded X25519 public key — 32 bytes.
+    /// Base64-encoded X25519 public key -- 32 bytes.
     pub x25519_public_key: String,
 }
 
@@ -46,8 +46,8 @@ pub struct PrinterListPayload {
     pub printers: Vec<PrinterInfo>,
 }
 
-/// Canonical scale reading — display-converted values ready for consumers.
-/// Units are already normalised (g→kg at ≥1000 g, oz→lb at ≥16 oz).
+/// Canonical scale reading -- display-converted values ready for consumers.
+/// Units are already normalised (g->kg at ≥1000 g, oz->lb at ≥16 oz).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScaleReading {
     pub weight: f64,
@@ -175,7 +175,7 @@ pub enum OutgoingMessage {
         payload: DiagnosticsResponse,
     },
 
-    /// Job status update — sent after URL-based print jobs.
+    /// Job status update -- sent after URL-based print jobs.
     JobStatus {
         payload: JobStatusPayload,
     },

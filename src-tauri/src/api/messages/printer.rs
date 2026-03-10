@@ -21,17 +21,17 @@ pub async fn send_printer_list(app: &AppHandle) -> Result<(), String> {
         payload: PrinterListPayload { printers },
     };
     state.send_signed_message(msg).await?;
-    info!("[WS →] Sent printer_list | {} printers: {:?}", count, names);
+    info!("[WS ->] Sent printer_list | {} printers: {:?}", count, names);
     Ok(())
 }
 
 pub async fn handle_request_printers(app: &AppHandle) -> Result<(), String> {
-    info!("[WS ←] request_printers received");
+    info!("[WS <-] request_printers received");
     send_printer_list(app).await
 }
 
 pub async fn handle_force_get_printers(app: &AppHandle) -> Result<(), String> {
-    info!("[WS ←] force_get_printers received — performing forced printer refresh");
+    info!("[WS <-] force_get_printers received -- performing forced printer refresh");
     send_printer_list(app).await
 }
 
@@ -54,7 +54,7 @@ pub async fn handle_print_job(
         .ok_or_else(|| "Missing required field: payload.document.contentUrl".to_string())?;
 
     trace!(
-        "[WS ←] print_job | printer=\"{}\" | contentUrl length={} chars",
+        "[WS <-] print_job | printer=\"{}\" | contentUrl length={} chars",
         printer_location,
         content_url.len()
     );

@@ -104,11 +104,11 @@ impl Connection for WebSocketConnection {
                             })
                             .unwrap_or_else(|| "<unknown>".to_string());
                         info!(
-                            "[WS ←] Incoming message | type=\"{}\" | {} bytes",
+                            "[WS <-] Incoming message | type=\"{}\" | {} bytes",
                             msg_type,
                             text.len()
                         );
-                        trace!("[WS ←] Full payload: {}", text);
+                        trace!("[WS <-] Full payload: {}", text);
 
                         // Process inline (not spawned) to preserve message ordering.
                         // file_transfer_start must complete before binary frames are read,
@@ -129,12 +129,12 @@ impl Connection for WebSocketConnection {
                         }
                     }
                     Ok(Message::Close(_)) => {
-                        info!("[WS ←] Connection closed by server");
+                        info!("[WS <-] Connection closed by server");
                         let _ = app_handle.emit("ws-status", "disconnected");
                         break;
                     }
                     Err(e) => {
-                        error!("[WS ←] Read error: {}", e);
+                        error!("[WS <-] Read error: {}", e);
                         let _ = app_handle.emit("ws-status", "disconnected");
                         break;
                     }
@@ -150,12 +150,12 @@ impl Connection for WebSocketConnection {
 
             // If the drop was not intentional, trigger the reconnect loop.
             if !intentional_disconnect.load(Ordering::Relaxed) {
-                info!("[WS] Connection lost — spawning reconnect loop");
+                info!("[WS] Connection lost -- spawning reconnect loop");
                 spawn_reconnect_loop(app_handle, intentional_disconnect);
             }
         });
 
-        // Spawn a heartbeat task — first tick after one full interval, then every interval.
+        // Spawn a heartbeat task -- first tick after one full interval, then every interval.
         // Uses send_signed_message so heartbeats are signed like every other outbound message.
         let heartbeat_app = app.clone();
         let heartbeat_secs = self.heartbeat_interval_secs;
@@ -172,16 +172,16 @@ impl Connection for WebSocketConnection {
                     break;
                 }
                 let state = heartbeat_app.state::<crate::state::AppState>();
-                info!("[WS →] Sending heartbeat");
+                info!("[WS ->] Sending heartbeat");
                 match state
                     .send_signed_message(crate::protocol::OutgoingMessage::Heartbeat)
                     .await
                 {
                     Ok(_) => {
-                        debug!("[WS →] Heartbeat sent successfully");
+                        debug!("[WS ->] Heartbeat sent successfully");
                     }
                     Err(e) => {
-                        error!("[WS →] Failed to send heartbeat: {}", e);
+                        error!("[WS ->] Failed to send heartbeat: {}", e);
                         break;
                     }
                 }
@@ -219,7 +219,7 @@ impl Connection for WebSocketConnection {
             })
             .unwrap_or_else(|| "<unknown>".to_string());
         info!(
-            "[WS →] Outgoing message | type=\"{}\" | {} bytes",
+            "[WS ->] Outgoing message | type=\"{}\" | {} bytes",
             msg_type,
             message.len()
         );
@@ -230,10 +230,10 @@ impl Connection for WebSocketConnection {
                 if let Some(token) = v.get_mut("payload").and_then(|p| p.get_mut("token")) {
                     *token = serde_json::Value::String("[REDACTED]".to_string());
                 }
-                trace!("[WS →] Full payload: {}", v);
+                trace!("[WS ->] Full payload: {}", v);
             }
         } else {
-            trace!("[WS →] Full payload: {}", message);
+            trace!("[WS ->] Full payload: {}", message);
         }
 
         let mut sender_guard = self.sender.lock().await;
@@ -241,18 +241,18 @@ impl Connection for WebSocketConnection {
         if let Some(ref mut sender) = *sender_guard {
             match sender.send(Message::Text(message.clone())).await {
                 Ok(_) => {
-                    trace!("[WS →] Message sent successfully");
+                    trace!("[WS ->] Message sent successfully");
                     Ok("Message sent".to_string())
                 }
                 Err(e) => {
-                    error!("[WS →] Send failed | type=\"{}\" | error: {}", msg_type, e);
+                    error!("[WS ->] Send failed | type=\"{}\" | error: {}", msg_type, e);
                     *sender_guard = None;
                     Err(format!("Failed to send: {}", e))
                 }
             }
         } else {
             error!(
-                "[WS →] Cannot send message (type=\"{}\"): not connected",
+                "[WS ->] Cannot send message (type=\"{}\"): not connected",
                 msg_type
             );
             Err("Not connected".to_string())
@@ -342,7 +342,7 @@ fn spawn_reconnect_loop(app: AppHandle, intentional_disconnect: Arc<AtomicBool>)
                             .set_connection_status(ConnectionStatus::Authenticating)
                             .await;
                         // Auth is sent from handle_welcome when the server sends "welcome"
-                        // — we just need the token to be present in state, which it already is.
+                        // -- we just need the token to be present in state, which it already is.
                         // Re-store to ensure it is set (it persists across reconnects).
                         state.set_auth_token(Some(token)).await;
                     } else {
@@ -354,7 +354,7 @@ fn spawn_reconnect_loop(app: AppHandle, intentional_disconnect: Arc<AtomicBool>)
                 }
                 Err(e) => {
                     warn!("[WS] Reconnect attempt {} failed: {}", attempt, e);
-                    // Loop continues — will wait and retry
+                    // Loop continues -- will wait and retry
                 }
             }
         }

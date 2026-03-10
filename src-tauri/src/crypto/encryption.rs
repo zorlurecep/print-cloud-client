@@ -10,7 +10,7 @@
 //!   4. Encrypt: ciphertext = AES-256-GCM(aes_key, nonce, plaintext)
 //!   5. Sends { ephemeral_pub, nonce, ciphertext, tag } inside the message payload.
 //!
-//! PCC side (Phase 4 — this module):
+//! PCC side (Phase 4 -- this module):
 //!   1. ECDH:    shared_secret = DH(pcc_x25519_priv, ephemeral_pub)
 //!   2. Derive:  aes_key = HKDF-SHA256(shared_secret, "pcc-print-job-v1")
 //!   3. Decrypt: plaintext = AES-256-GCM-Decrypt(aes_key, nonce, ciphertext, tag)
@@ -29,11 +29,11 @@
 //! Per-chunk ECIES decryption for encrypted print job file transfers.
 //!
 //! Each 64KB binary frame sent by PCS is independently encrypted:
-//!   frame = AES-256-GCM(key, nonce_i, chunk) → ciphertext || 16-byte tag
+//!   frame = AES-256-GCM(key, nonce_i, chunk) -> ciphertext || 16-byte tag
 //!   nonce_i = baseNonce (4 bytes) || chunkIndex (8 bytes big-endian)
 //!
 //! Key derivation happens once per transfer in `TransferDecryptor::new`.
-//! Chunks are decrypted inline in `handle_binary_frame` — no full-file buffering.
+//! Chunks are decrypted inline in `handle_binary_frame` -- no full-file buffering.
 
 use aes_gcm::{
     aead::{Aead, KeyInit},
@@ -50,7 +50,7 @@ const HKDF_INFO: &[u8] = b"pcc-print-job-v1";
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EncryptionHeader {
-    /// Algorithm identifier — `"x25519-aesgcm"`.
+    /// Algorithm identifier -- `"x25519-aesgcm"`.
     pub alg: String,
     /// Base64-encoded ephemeral X25519 public key (32 bytes).
     pub ephemeral_pub: String,
@@ -91,7 +91,7 @@ impl TransferDecryptor {
             .try_into()
             .map_err(|_| "[CRYPTO] baseNonce must be 4 bytes".to_string())?;
 
-        // ECDH → HKDF-SHA256 → 32-byte AES key
+        // ECDH -> HKDF-SHA256 -> 32-byte AES key
         let shared_secret = static_secret.diffie_hellman(&ephemeral_pub);
         let hk = Hkdf::<Sha256>::new(None, shared_secret.as_bytes());
         let mut aes_key = [0u8; 32];
@@ -121,7 +121,7 @@ impl TransferDecryptor {
         let plaintext = self.cipher
             .decrypt(nonce, frame)
             .map_err(|_| format!(
-                "[CRYPTO] AES-256-GCM decryption failed for chunk {} — data corrupt or wrong key",
+                "[CRYPTO] AES-256-GCM decryption failed for chunk {} -- data corrupt or wrong key",
                 self.chunk_index
             ))?;
 

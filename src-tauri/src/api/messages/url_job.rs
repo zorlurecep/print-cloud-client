@@ -114,7 +114,7 @@ pub async fn handle_print_url_job(
         }
         info!("[URL-JOB] Hash verified | jobId={}", job_id);
     } else {
-        warn!("[URL-JOB] No SHA-256 provided — skipping integrity check | jobId={}", job_id);
+        warn!("[URL-JOB] No SHA-256 provided -- skipping integrity check | jobId={}", job_id);
     }
 
     // Write to a temp file and hand off to the shared print pipeline.

@@ -13,14 +13,14 @@ pub async fn handle_get_logs(
         .and_then(|v| v.as_u64())
         .unwrap_or(500) as usize;
 
-    info!("[WS ←] get_logs | max_lines={}", max_lines);
+    info!("[WS <-] get_logs | max_lines={}", max_lines);
 
     let state = app.state::<AppState>();
 
     let msg = match crate::api::logs::read_recent_logs(app, max_lines) {
         Ok((lines, filename)) => {
             let total = lines.len();
-            info!("[WS →] logs_response | file={} lines={}", filename, total);
+            info!("[WS ->] logs_response | file={} lines={}", filename, total);
             OutgoingMessage::LogsResponse {
                 payload: LogsResponse {
                     lines,

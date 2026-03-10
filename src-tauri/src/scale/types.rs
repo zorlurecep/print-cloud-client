@@ -7,8 +7,8 @@ pub const DYMO_VID: u16 = 0x0922;
 
 /// USB HID Usage Page for Weighing Devices (USB HID Usage Tables §4, page 0x8D).
 ///
-/// Every HID-compliant scale — including all DYMO M-series, S-series and postal
-/// scales — reports its primary interface on this usage page.  Matching by VID +
+/// Every HID-compliant scale -- including all DYMO M-series, S-series and postal
+/// scales -- reports its primary interface on this usage page.  Matching by VID +
 /// usage page is the preferred strategy, but `hidapi` on macOS can return
 /// `usage_page = 0` for Full Speed devices on certain hub configurations because
 /// `IOHIDManager` populates `kIOHIDPrimaryUsagePageKey` lazily.  In that case

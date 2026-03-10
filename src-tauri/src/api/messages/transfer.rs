@@ -64,7 +64,7 @@ pub async fn handle_binary_frame(app: &AppHandle, bytes: Vec<u8>) -> Result<(), 
         }
     } else {
         warn!(
-            "[TRANSFER] Received binary frame with no active transfer — dropping {} bytes",
+            "[TRANSFER] Received binary frame with no active transfer -- dropping {} bytes",
             bytes.len()
         );
     }
@@ -134,13 +134,13 @@ pub async fn handle_file_transfer_start(
 
     let state = app.state::<AppState>();
     let mut guard = state.active_transfer.lock().await;
-    // Derive the AES key from the enc header once now — ECDH + HKDF run here,
+    // Derive the AES key from the enc header once now -- ECDH + HKDF run here,
     // not per-chunk. Each binary frame will be decrypted inline in handle_binary_frame.
     let decryptor = if let Some(ref header) = enc_header {
         let static_secret = &app.state::<AppState>().device_key_pair.x25519_static_secret;
         match TransferDecryptor::new(header, static_secret) {
             Ok(d) => {
-                info!("[TRANSFER] Encrypted transfer — decrypting chunks inline");
+                info!("[TRANSFER] Encrypted transfer -- decrypting chunks inline");
                 Some(d)
             }
             Err(e) => {

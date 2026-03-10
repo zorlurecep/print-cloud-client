@@ -10,12 +10,12 @@ use tauri::{Emitter, Manager};
 use tokio::sync::RwLock;
 use tracing::{debug, info, trace, warn};
 
-/// Start the scale monitor loop. Blocking — call from within
+/// Start the scale monitor loop. Blocking -- call from within
 /// `tokio::task::spawn_blocking`.
 ///
 /// Two-loop reconnect pattern:
-///   Outer loop — device acquisition / reconnect
-///   Inner loop — continuous read until device error
+///   Outer loop -- device acquisition / reconnect
+///   Inner loop -- continuous read until device error
 ///
 /// The `HidApi` instance is created **once** before the loop.  Re-creating it on
 /// every reconnect attempt would spawn a new `IOHIDManager` session on macOS on
@@ -30,19 +30,19 @@ pub fn start_monitor(
     let reconnect_poll_interval = Duration::from_millis(reconnect_interval_ms);
     info!("Scale monitor starting");
 
-    // Initialise HidApi once — owns the IOHIDManager session for the lifetime of
+    // Initialise HidApi once -- owns the IOHIDManager session for the lifetime of
     // the monitor thread.  refresh_devices() is called on each poll so newly
     // connected hardware is visible without tearing down and re-creating the
     // underlying session (which on macOS 15 Sequoia+ re-triggers the Accessories
     // privacy-permission check and temporarily hides the device).
     //
     // Exception: after a device that was previously open is lost (inner loop exits),
-    // we recreate HidApi once — a replug creates a new USB attachment and the
+    // we recreate HidApi once -- a replug creates a new USB attachment and the
     // existing IOHIDManager session won't detect it via refresh_devices alone.
     let mut api = match HidApi::new() {
         Ok(a) => a,
         Err(e) => {
-            warn!("Scale monitor: HidApi::new() failed: {e} — exiting monitor");
+            warn!("Scale monitor: HidApi::new() failed: {e} -- exiting monitor");
             return;
         }
     };
@@ -56,7 +56,7 @@ pub fn start_monitor(
         // Refresh the device enumeration list so newly connected hardware is
         // visible.  This reuses the existing IOHIDManager session.
         if let Err(e) = api.refresh_devices() {
-            warn!("Scale monitor: refresh_devices() failed: {e} — retrying");
+            warn!("Scale monitor: refresh_devices() failed: {e} -- retrying");
             thread::sleep(reconnect_poll_interval);
             continue;
         }
@@ -64,7 +64,7 @@ pub fn start_monitor(
         let conn = match ScaleConnection::open_first(&api) {
             Ok(c) => c,
             Err(e) => {
-                debug!("Scale monitor: device not found ({e}) — retrying");
+                debug!("Scale monitor: device not found ({e}) -- retrying");
                 thread::sleep(reconnect_poll_interval);
                 continue;
             }
@@ -72,7 +72,7 @@ pub fn start_monitor(
 
         info!("Scale monitor: device opened successfully");
 
-        // Device acquired — update state and notify frontend + cloud.
+        // Device acquired -- update state and notify frontend + cloud.
         {
             let mut s = state.blocking_write();
             s.connected = true;
@@ -90,7 +90,7 @@ pub fn start_monitor(
             }
         }
 
-        // Notify cloud that scale is connected — only if WS session is up.
+        // Notify cloud that scale is connected -- only if WS session is up.
         // If not yet authenticated, auth_result handler will report current state.
         {
             let app = app_handle.clone();
@@ -100,7 +100,7 @@ pub fn start_monitor(
                     state.get_connection_status().await,
                     crate::state::ConnectionStatus::Connected
                 ) {
-                    debug!("Scale monitor: WS not connected yet — skipping scale_status send");
+                    debug!("Scale monitor: WS not connected yet -- skipping scale_status send");
                     return;
                 }
                 let msg = crate::protocol::OutgoingMessage::ScaleStatus {
@@ -127,12 +127,12 @@ pub fn start_monitor(
 
             match conn.read_weight() {
                 Err(ScaleError::Timeout) => {
-                    trace!("Scale monitor: read timeout (no data) — continuing");
+                    trace!("Scale monitor: read timeout (no data) -- continuing");
                     continue;
                 }
 
                 Err(e) => {
-                    warn!("Scale monitor: read error — device disconnected: {e}");
+                    warn!("Scale monitor: read error -- device disconnected: {e}");
                     let stream_id = {
                         let mut s = state.blocking_write();
                         let sid = s.stream_id.clone();
@@ -196,7 +196,7 @@ pub fn start_monitor(
                     }
 
                     trace!(
-                        "Scale monitor: reading — status={:?} value={} unit={:?}",
+                        "Scale monitor: reading -- status={:?} value={} unit={:?}",
                         reading.status,
                         reading.value,
                         reading.unit,
@@ -259,7 +259,7 @@ pub fn start_monitor(
 // ---------------------------------------------------------------------------
 
 /// Convert a raw [`WeightReading`] into the canonical [`ScaleReading`] wire type,
-/// applying display-value normalisation (g→kg at ≥1000 g, oz→lb at ≥16 oz).
+/// applying display-value normalisation (g->kg at ≥1000 g, oz->lb at ≥16 oz).
 pub fn reading_to_canonical(reading: &WeightReading) -> ScaleReading {
     let (weight, unit) = display_value(reading);
     let status = match &reading.status {

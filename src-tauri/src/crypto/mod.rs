@@ -4,11 +4,11 @@
 //!
 //! Every PCC instance has a persistent asymmetric identity backed by the OS keychain:
 //!
-//! - **Ed25519 key pair** — used to sign every outbound WebSocket message.
+//! - **Ed25519 key pair** -- used to sign every outbound WebSocket message.
 //!   PCS stores the public key on first auth and verifies all subsequent messages.
 //!   An attacker who steals the JWT cannot send any message without the private key.
 //!
-//! - **X25519 key pair** — used to receive encrypted payloads from PCS.
+//! - **X25519 key pair** -- used to receive encrypted payloads from PCS.
 //!   PCS encrypts sensitive data (print job content) with the device's X25519 public key
 //!   so only this specific PCC can decrypt it. (Activated in Phase 3/4.)
 //!
@@ -37,7 +37,7 @@
 //!
 //! The [`signing::sign_outgoing`] helper is the single point where signing is applied.
 //! To encrypt a message type in addition to signing, replace the codec entry in the
-//! message registry — no structural changes required.
+//! message registry -- no structural changes required.
 
 pub mod encryption;
 pub mod keys;

@@ -10,7 +10,7 @@ mod scale;
 mod transfer;
 mod url_job;
 
-// Public surface — same paths as before
+// Public surface -- same paths as before
 pub use printer::send_printer_list;
 pub use transfer::handle_binary_frame;
 
@@ -23,7 +23,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
     // compiled-in constant until that fetch completes (or if it fails).
     let pcs_key = app.state::<crate::state::AppState>().get_pcs_verifying_key().await;
     if let Err(e) = crate::crypto::signing::verify_incoming(&message, &pcs_key) {
-        warn!("[CRYPTO] Incoming message signature invalid — dropping: {}", e);
+        warn!("[CRYPTO] Incoming message signature invalid -- dropping: {}", e);
         return Err(format!("signature verification failed: {}", e));
     }
 
@@ -36,13 +36,13 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
         "print_job" | "request_printers" | "auth_result" | "scale_read_request"
         | "scale_stream_start" | "scale_stream_stop" | "get_logs" | "get_diagnostics"
         | "print_url_job" => {
-            info!("[WS ←] Received | type=\"{}\"", msg_type);
+            info!("[WS <-] Received | type=\"{}\"", msg_type);
         }
         _ => {
-            debug!("[WS ←] Received | type=\"{}\"", msg_type);
+            debug!("[WS <-] Received | type=\"{}\"", msg_type);
         }
     }
-    trace!("[WS ←] Full message payload: {}", message);
+    trace!("[WS <-] Full message payload: {}", message);
 
     match msg_type {
         "print_job" => printer::handle_print_job(app, message).await,
@@ -59,7 +59,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
         "get_logs" => logs::handle_get_logs(app, message).await,
         "get_diagnostics" => diagnostics::handle_get_diagnostics(app).await,
         "heartbeat_ack" => {
-            debug!("[WS ←] Heartbeat acknowledged by server");
+            debug!("[WS <-] Heartbeat acknowledged by server");
             // Proactively refresh the token when it reaches 80% of its TTL,
             // so reconnects after expiry never need to wait for a reactive refresh.
             let state = app.state::<crate::state::AppState>();
@@ -75,7 +75,7 @@ pub async fn handle_message(app: &AppHandle, message: serde_json::Value) -> Resu
         }
         unknown => {
             warn!(
-                "[WS ←] Unhandled message type: \"{}\" — full payload: {}",
+                "[WS <-] Unhandled message type: \"{}\" -- full payload: {}",
                 unknown, message
             );
             Ok(())

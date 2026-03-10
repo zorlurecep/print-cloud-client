@@ -17,7 +17,7 @@ pub fn greet(name: &str) -> String {
 /// Opens the ATS frontend auth page (`/auth`) with the device's machineId as a query
 /// parameter. The ATS frontend detects the machineId, shows the login form, and after
 /// a successful login delivers the token directly to the local auth bridge
-/// (`http://127.0.0.1:34521/auth`) — no callback parameter needed.
+/// (`http://127.0.0.1:34521/auth`) -- no callback parameter needed.
 #[tauri::command]
 pub async fn get_auth_url(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<String, String> {
     let auth_base = state.get_auth_url().await;

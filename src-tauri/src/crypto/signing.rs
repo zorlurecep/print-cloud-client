@@ -12,16 +12,16 @@
 //! "{id}|{type}|{timestamp}|{base64(sha256(canonical_payload_json))}"
 //! ```
 //!
-//! - `id`        — UUID v4, unique per message (prevents cross-message replay).
-//! - `type`      — message type string (e.g. `"auth"`, `"heartbeat"`).
-//! - `timestamp` — Unix milliseconds; PCS rejects messages outside a ±30 s window.
-//! - `sha256`    — payload integrity; protects against partial-body manipulation.
+//! - `id`        -- UUID v4, unique per message (prevents cross-message replay).
+//! - `type`      -- message type string (e.g. `"auth"`, `"heartbeat"`).
+//! - `timestamp` -- Unix milliseconds; PCS rejects messages outside a ±30 s window.
+//! - `sha256`    -- payload integrity; protects against partial-body manipulation.
 //!
 //! # Extensibility
 //!
 //! [`sign_outgoing`] is the single call site for all outbound messages. Adding
 //! encryption for a specific message type requires only changing the call site
-//! for that type — the signing envelope stays the same.
+//! for that type -- the signing envelope stays the same.
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
@@ -39,9 +39,9 @@ use crate::protocol::OutgoingMessage;
 /// Signature block attached to every outbound message.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessageSignature {
-    /// Envelope schema version — always `1` for now.
+    /// Envelope schema version -- always `1` for now.
     pub v: u8,
-    /// Algorithm identifier — `"ed25519"`.
+    /// Algorithm identifier -- `"ed25519"`.
     pub alg: String,
     /// Base64-encoded 64-byte Ed25519 signature.
     pub val: String,
@@ -53,12 +53,12 @@ pub struct MessageSignature {
 /// structure that PCS can authenticate before parsing the payload.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SignedMessage {
-    /// UUID v4 — unique per message.  PCS uses this for replay detection.
+    /// UUID v4 -- unique per message.  PCS uses this for replay detection.
     pub id: String,
     /// Snake_case message type (mirrors `OutgoingMessage` variant names).
     #[serde(rename = "type")]
     pub msg_type: String,
-    /// Message payload — same JSON object that was previously the top-level payload.
+    /// Message payload -- same JSON object that was previously the top-level payload.
     pub payload: serde_json::Value,
     /// ISO 8601 timestamp when this message was signed.
     pub timestamp: String,
@@ -142,7 +142,7 @@ pub fn sign_outgoing(msg: &OutgoingMessage, signing_key: &SigningKey) -> String 
         .unwrap_or("unknown")
         .to_string();
 
-    // Heartbeat has no `payload` field — use an empty object as the canonical value.
+    // Heartbeat has no `payload` field -- use an empty object as the canonical value.
     let payload = value
         .get("payload")
         .cloned()
@@ -188,9 +188,9 @@ pub fn sign_message(
     let id = Uuid::new_v4().to_string();
     let timestamp = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
-    // Canonical payload JSON — keys sorted alphabetically (BTreeMap), floats normalised
-    // to match JavaScript's JSON.stringify behaviour (whole-number floats → integer form,
-    // e.g. 0.0 → "0" not "0.0").  PCS verifies using the same canonical serialisation.
+    // Canonical payload JSON -- keys sorted alphabetically (BTreeMap), floats normalised
+    // to match JavaScript's JSON.stringify behaviour (whole-number floats -> integer form,
+    // e.g. 0.0 -> "0" not "0.0").  PCS verifies using the same canonical serialisation.
     let payload_json = canonical_json(&payload);
 
     // SHA-256 of payload JSON, then Base64-encoded.
@@ -228,7 +228,7 @@ pub fn sign_message(
 ///
 /// Used as the initial value in `AppState.pcs_verifying_key` before the startup
 /// fetch from `/.well-known/pubkey` completes. Rotate by deploying PCS with a new
-/// `PCS_ED25519_PRIVATE_KEY` — PCC will pick it up on next start via the endpoint.
+/// `PCS_ED25519_PRIVATE_KEY` -- PCC will pick it up on next start via the endpoint.
 pub const PCS_ED25519_PUBLIC_KEY_B64: &str = "Q3GxkHXVA8fmo/xp9F3tnaAqrerW/atUwVlkzOpfaYk=";
 
 /// Decode the compiled-in PCS verifying key. Used at startup to seed `AppState`.

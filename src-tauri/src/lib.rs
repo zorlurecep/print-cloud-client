@@ -71,7 +71,7 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
     // all use rustls and rustls 0.23+ requires an explicit default provider.
     let _ = rustls::crypto::ring::default_provider().install_default();
 
-    // Build filter string — silence known-noisy third-party crates
+    // Build filter string -- silence known-noisy third-party crates
     let filter_str = format!(
         "{},tungstenite=warn,tokio_tungstenite=warn,rustls=warn,h2=warn,hyper=warn,tower=warn,tokio_rustls=warn",
         log_level_arg
@@ -150,7 +150,7 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
             // Config loading strategy:
             //
             // Release builds: URLs are baked into Default::default() at compile time from
-            // resources/config.json (via build.rs → option_env!). No file I/O at runtime —
+            // resources/config.json (via build.rs -> option_env!). No file I/O at runtime --
             // the binary is fully self-contained.
             //
             // Dev builds: load from the source resources/config.json at runtime so you can
@@ -166,12 +166,12 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
             };
 
             info!(
-                "Config loaded — ws_url: {}, auth_url: {}",
+                "Config loaded -- ws_url: {}, auth_url: {}",
                 config.ws_url(),
                 config.auth_url()
             );
 
-            // Resolve the app data directory — used for machine_id, key file, and logs.
+            // Resolve the app data directory -- used for machine_id, key file, and logs.
             let data_dir = app.path().app_data_dir().map_err(|e| {
                 error!("[CRYPTO] FATAL: could not resolve app data directory: {}", e);
                 Box::<dyn std::error::Error>::from(e.to_string())
@@ -183,7 +183,7 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
             info!("[CRYPTO] machine_id={}", machine_id);
 
             // Load or generate the device Ed25519/X25519 key pair from the encrypted
-            // key file in the app data directory. This is a hard requirement — if key
+            // key file in the app data directory. This is a hard requirement -- if key
             // initialisation fails the app cannot operate securely and we abort startup.
             let device_key_pair =
                 crypto::keys::load_or_generate(&data_dir, &machine_id).map_err(|e| {
@@ -242,7 +242,7 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
                             warn!("[CRYPTO] /.well-known/pubkey returned HTTP {}", resp.status());
                         }
                         Err(e) => {
-                            warn!("[CRYPTO] Could not reach /.well-known/pubkey — using compiled-in key: {}", e);
+                            warn!("[CRYPTO] Could not reach /.well-known/pubkey -- using compiled-in key: {}", e);
                         }
                     }
                 });
@@ -279,7 +279,7 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
 
             // In release builds: set up the system tray and run in the background.
             // On macOS, switch to "accessory" activation policy so the app has no
-            // dock icon — the menu-bar tray icon is the only entry point.
+            // dock icon -- the menu-bar tray icon is the only entry point.
             #[cfg(not(debug_assertions))]
             {
                 #[cfg(target_os = "macos")]

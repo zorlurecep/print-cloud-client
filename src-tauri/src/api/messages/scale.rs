@@ -20,7 +20,7 @@ pub async fn handle_scale_read_request(
         .unwrap_or(5_000);
 
     info!(
-        "[WS ←] scale_read_request | request_id={:?} timeout={}ms",
+        "[WS <-] scale_read_request | request_id={:?} timeout={}ms",
         request_id, timeout_ms
     );
 
@@ -61,7 +61,7 @@ pub async fn handle_scale_read_request(
         Ok(Ok(reading)) => {
             let canonical = reading_to_canonical(&reading);
             info!(
-                "[WS →] scale_reading | request_id={:?} weight={} {}",
+                "[WS ->] scale_reading | request_id={:?} weight={} {}",
                 request_id, canonical.weight, canonical.unit
             );
             let msg = OutgoingMessage::ScaleReading {
@@ -74,7 +74,7 @@ pub async fn handle_scale_read_request(
         _ => {
             state.scale.write().await.pending_read = None;
             warn!(
-                "[WS →] scale_error SCALE_TIMEOUT | request_id={:?}",
+                "[WS ->] scale_error SCALE_TIMEOUT | request_id={:?}",
                 request_id
             );
             let msg = OutgoingMessage::ScaleError {
@@ -105,14 +105,14 @@ pub async fn handle_scale_stream_start(
         .and_then(|v| v.as_u64());
 
     info!(
-        "[WS ←] scale_stream_start | stream_id={} interval_ms={:?}",
+        "[WS <-] scale_stream_start | stream_id={} interval_ms={:?}",
         stream_id, interval_ms
     );
 
     let state = app.state::<AppState>();
 
     if !state.scale.read().await.connected {
-        warn!("[WS] scale_stream_start: scale not connected — ignoring");
+        warn!("[WS] scale_stream_start: scale not connected -- ignoring");
         return Ok(());
     }
 
@@ -137,7 +137,7 @@ pub async fn handle_scale_stream_start(
     tauri::async_runtime::spawn(async move {
         while let Some(reading) = ws_rx.recv().await {
             info!(
-                "[WS →] scale_reading stream | stream_id={} weight={} {}",
+                "[WS ->] scale_reading stream | stream_id={} weight={} {}",
                 sid, reading.weight, reading.unit
             );
             let msg = OutgoingMessage::ScaleReading {
@@ -149,7 +149,7 @@ pub async fn handle_scale_stream_start(
                 crate::crypto::signing::sign_outgoing(&msg, &key_pair.ed25519_signing_key);
             if let Err(e) = connection.send_message(signed).await {
                 warn!(
-                    "[WS →] scale_reading forward failed (stream_id={}): {}",
+                    "[WS ->] scale_reading forward failed (stream_id={}): {}",
                     sid, e
                 );
                 break;
@@ -180,7 +180,7 @@ pub async fn handle_scale_stream_stop(
         .and_then(|v| v.as_str())
         .unwrap_or("<none>");
 
-    info!("[WS ←] scale_stream_stop | stream_id={}", stream_id);
+    info!("[WS <-] scale_stream_stop | stream_id={}", stream_id);
 
     let state = app.state::<AppState>();
     let mut s = state.scale.write().await;
@@ -192,7 +192,7 @@ pub async fn handle_scale_stream_stop(
         info!("[WS] scale_stream_stop: streaming disabled");
     } else {
         warn!(
-            "[WS] scale_stream_stop: stream_id mismatch (got=\"{}\" have={:?}) — ignoring",
+            "[WS] scale_stream_stop: stream_id mismatch (got=\"{}\" have={:?}) -- ignoring",
             stream_id, s.stream_id
         );
     }

@@ -19,7 +19,7 @@ pub enum ScaleError {
         WEIGHING_USAGE_PAGE
     )]
     NotFound,
-    #[error("Read timeout — no data from scale")]
+    #[error("Read timeout -- no data from scale")]
     Timeout,
 }
 
@@ -29,9 +29,9 @@ pub enum ScaleError {
 /// (Weighing Devices, USB HID Usage Tables §4).  This covers every DYMO scale
 /// model without a hardcoded PID.
 ///
-/// Fallback: when `hidapi` on macOS reports `usage_page = 0` — which happens for
+/// Fallback: when `hidapi` on macOS reports `usage_page = 0` -- which happens for
 /// Full Speed devices on some hub topologies because IOHIDManager populates
-/// `kIOHIDPrimaryUsagePageKey` lazily — we check against `KNOWN_SCALE_PIDS`
+/// `kIOHIDPrimaryUsagePageKey` lazily -- we check against `KNOWN_SCALE_PIDS`
 /// instead so known models are still found.
 fn is_dymo_scale(d: &DeviceInfo) -> bool {
     if d.vendor_id() != DYMO_VID {
@@ -41,7 +41,7 @@ fn is_dymo_scale(d: &DeviceInfo) -> bool {
     if up != 0 {
         up == WEIGHING_USAGE_PAGE
     } else {
-        // usage_page unavailable — fall back to known PID list
+        // usage_page unavailable -- fall back to known PID list
         KNOWN_SCALE_PIDS.contains(&d.product_id())
     }
 }
@@ -67,7 +67,7 @@ impl ScaleConnection {
     /// Open the first DYMO scale found via VID + HID usage-page matching.
     ///
     /// Opens by device path rather than (VID, PID) so that multiple DYMO scale
-    /// models connected simultaneously are handled correctly — `hidapi::open(vid,
+    /// models connected simultaneously are handled correctly -- `hidapi::open(vid,
     /// pid)` would arbitrarily pick whichever PID it finds first and fail entirely
     /// if models differ.
     pub fn open_first(api: &HidApi) -> Result<Self, ScaleError> {
@@ -77,7 +77,7 @@ impl ScaleConnection {
             Some(d) => d,
             None => {
                 // Dump every DYMO-VID entry so we can see exactly what
-                // hidapi reports for PID / usage_page — essential for
+                // hidapi reports for PID / usage_page -- essential for
                 // diagnosing "device present but not matched" issues.
                 let dymo_entries: Vec<_> = api
                     .device_list()

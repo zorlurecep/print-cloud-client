@@ -68,7 +68,7 @@ pub async fn start_auth_bridge_server(
 }
 
 async fn health_check() -> impl IntoResponse {
-    debug!("[HTTP ←] GET / health-check");
+    debug!("[HTTP <-] GET / health-check");
     "OK"
 }
 
@@ -77,11 +77,11 @@ async fn receive_token(
     Json(payload): Json<TokenPayload>,
 ) -> impl IntoResponse {
     info!(
-        "[HTTP ←] POST /auth/token | token length={} chars",
+        "[HTTP <-] POST /auth/token | token length={} chars",
         payload.token.len()
     );
     *state.token.lock().await = Some(payload.token);
-    info!("[HTTP →] POST /auth/token | 200 OK | token stored");
+    info!("[HTTP ->] POST /auth/token | 200 OK | token stored");
     (StatusCode::OK, Json(serde_json::json!({ "success": true })))
 }
 
@@ -90,10 +90,10 @@ async fn receive_token_redirect(
     Query(params): Query<TokenQuery>,
 ) -> impl IntoResponse {
     info!(
-        "[HTTP ←] GET /auth (redirect) | token length={} chars",
+        "[HTTP <-] GET /auth (redirect) | token length={} chars",
         params.token.len()
     );
     *state.token.lock().await = Some(params.token);
-    info!("[HTTP →] GET /auth | 200 HTML auto-close | token stored");
+    info!("[HTTP ->] GET /auth | 200 HTML auto-close | token stored");
     Html("<html><body><script>window.close();</script></body></html>".to_string())
 }

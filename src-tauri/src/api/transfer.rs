@@ -25,6 +25,6 @@ pub struct ActiveTransfer {
     /// Notified once bytes_written reaches expected_size.
     pub all_bytes_written: Arc<Notify>,
     /// Present when the stream is encrypted. Each binary frame is decrypted
-    /// inline in handle_binary_frame — no full-file buffering.
+    /// inline in handle_binary_frame -- no full-file buffering.
     pub decryptor: Option<TransferDecryptor>,
 }

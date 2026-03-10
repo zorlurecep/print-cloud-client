@@ -26,11 +26,11 @@ pub async fn scale_read(
             s.pending_read.is_some()
         );
         if !s.connected {
-            warn!("scale_read: rejected — DEVICE_NOT_CONNECTED");
+            warn!("scale_read: rejected -- DEVICE_NOT_CONNECTED");
             return Err("DEVICE_NOT_CONNECTED".to_string());
         }
         if s.pending_read.is_some() {
-            warn!("scale_read: rejected — READ_ALREADY_PENDING");
+            warn!("scale_read: rejected -- READ_ALREADY_PENDING");
             return Err("READ_ALREADY_PENDING".to_string());
         }
     }
@@ -41,25 +41,25 @@ pub async fn scale_read(
     match timeout(Duration::from_millis(wait_ms), rx).await {
         Ok(Ok(reading)) => {
             info!(
-                "scale_read: received reading — status={:?} value={} unit={:?}",
+                "scale_read: received reading -- status={:?} value={} unit={:?}",
                 reading.status, reading.value, reading.unit
             );
             Ok(reading_to_canonical(&reading))
         }
         Ok(Err(_)) => {
-            warn!("scale_read: oneshot sender dropped — SCALE_TIMEOUT");
+            warn!("scale_read: oneshot sender dropped -- SCALE_TIMEOUT");
             state.scale.write().await.pending_read = None;
             Err("SCALE_TIMEOUT".to_string())
         }
         Err(_elapsed) => {
-            warn!("scale_read: timed out after {}ms — SCALE_TIMEOUT", wait_ms);
+            warn!("scale_read: timed out after {}ms -- SCALE_TIMEOUT", wait_ms);
             state.scale.write().await.pending_read = None;
             Err("SCALE_TIMEOUT".to_string())
         }
     }
 }
 
-/// Begin streaming weight readings. Idempotent — returns the existing stream_id
+/// Begin streaming weight readings. Idempotent -- returns the existing stream_id
 /// if streaming is already active.
 #[tauri::command]
 pub async fn scale_stream_start(
@@ -75,7 +75,7 @@ pub async fn scale_stream_start(
         s.connected, s.streaming
     );
     if !s.connected {
-        warn!("scale_stream_start: rejected — DEVICE_NOT_CONNECTED");
+        warn!("scale_stream_start: rejected -- DEVICE_NOT_CONNECTED");
         return Err("DEVICE_NOT_CONNECTED".to_string());
     }
     if s.streaming {

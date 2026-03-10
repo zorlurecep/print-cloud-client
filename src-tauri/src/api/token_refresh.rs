@@ -36,7 +36,7 @@ pub async fn refresh_token(app: &AppHandle) -> bool {
     let old_token = match old_token {
         Some(t) => t,
         None => {
-            warn!("[TOKEN-REFRESH] No token stored — cannot refresh");
+            warn!("[TOKEN-REFRESH] No token stored -- cannot refresh");
             return false;
         }
     };
@@ -104,7 +104,7 @@ pub async fn refresh_token(app: &AppHandle) -> bool {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
             warn!("[TOKEN-REFRESH] Refresh denied | status={} body={}", status, body);
-            // 401/403 means the user is no longer authorized — clear token and prompt re-login
+            // 401/403 means the user is no longer authorized -- clear token and prompt re-login
             if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
                 handle_refresh_failure(app).await;
             }
@@ -112,7 +112,7 @@ pub async fn refresh_token(app: &AppHandle) -> bool {
         }
         Err(e) => {
             warn!("[TOKEN-REFRESH] Network error during refresh: {}", e);
-            // Network failure — don't clear token, will retry on next heartbeat
+            // Network failure -- don't clear token, will retry on next heartbeat
             false
         }
     }
@@ -122,7 +122,7 @@ pub async fn refresh_token(app: &AppHandle) -> bool {
 async fn handle_refresh_failure(app: &AppHandle) {
     let state = app.state::<AppState>();
     state.set_auth_token(None).await;
-    warn!("[TOKEN-REFRESH] Token refresh failed — clearing token, prompting re-login");
+    warn!("[TOKEN-REFRESH] Token refresh failed -- clearing token, prompting re-login");
     let _ = app.emit("auth-required", "Token expired and could not be refreshed. Please log in again.");
     if let Err(e) = state.connection.disconnect(app).await {
         warn!("[TOKEN-REFRESH] Failed to disconnect after refresh failure: {}", e);

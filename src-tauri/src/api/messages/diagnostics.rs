@@ -5,7 +5,7 @@ use tauri::{AppHandle, Manager};
 use tracing::{info, warn};
 
 pub async fn handle_get_diagnostics(app: &AppHandle) -> Result<(), String> {
-    info!("[WS ←] get_diagnostics");
+    info!("[WS <-] get_diagnostics");
 
     let state = app.state::<AppState>();
 
@@ -18,7 +18,7 @@ pub async fn handle_get_diagnostics(app: &AppHandle) -> Result<(), String> {
     let msg = match create_diagnostics_collector(output_dir).collect() {
         Ok(snapshot) => {
             info!(
-                "[WS →] diagnostics_response | printers={}",
+                "[WS ->] diagnostics_response | printers={}",
                 snapshot.printers.len()
             );
             OutgoingMessage::DiagnosticsResponse {

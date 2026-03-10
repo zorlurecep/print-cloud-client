@@ -68,7 +68,7 @@ mod tests {
 
     #[test]
     fn test_zero_reading() {
-        // Raw: 03 02 02 00 00 00 — Status: Zero, 0g
+        // Raw: 03 02 02 00 00 00 -- Status: Zero, 0g
         let data = [0x03, 0x02, 0x02, 0x00, 0x00, 0x00];
         let r = parse_report(&data).unwrap();
         assert_eq!(r.status, ScaleStatus::Zero);
@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn test_stable_270g() {
-        // Raw: 03 04 02 00 0E 01 — Status: Stable, 270g
+        // Raw: 03 04 02 00 0E 01 -- Status: Stable, 270g
         let data = [0x03, 0x04, 0x02, 0x00, 0x0E, 0x01];
         let r = parse_report(&data).unwrap();
         assert_eq!(r.status, ScaleStatus::Stable);
@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn test_stable_114g() {
-        // Raw: 03 04 02 00 72 00 — Status: Stable, 114g
+        // Raw: 03 04 02 00 72 00 -- Status: Stable, 114g
         let data = [0x03, 0x04, 0x02, 0x00, 0x72, 0x00];
         let r = parse_report(&data).unwrap();
         assert_eq!(r.status, ScaleStatus::Stable);
@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn test_negative_exponent() {
-        // Hypothetical ounces reading: exponent = 0xFF = -1 as i8, raw = 100 → 10.0 oz
+        // Hypothetical ounces reading: exponent = 0xFF = -1 as i8, raw = 100 -> 10.0 oz
         let data = [0x03, 0x04, 0x0B, 0xFF, 0x64, 0x00];
         let r = parse_report(&data).unwrap();
         assert_eq!(r.unit, WeightUnit::Ounces);
@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn test_stable_9_4oz() {
-        // Real capture: 03 04 0B FF 5E 00 → 9.400 oz
+        // Real capture: 03 04 0B FF 5E 00 -> 9.400 oz
         let data = [0x03, 0x04, 0x0B, 0xFF, 0x5E, 0x00];
         let r = parse_report(&data).unwrap();
         assert_eq!(r.status, ScaleStatus::Stable);

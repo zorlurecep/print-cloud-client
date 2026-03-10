@@ -43,7 +43,7 @@ impl MacOSBackend {
     /// via `ioreg -p IOUSB`.
     ///
     /// This is the same data source that macOS Printers & Scanners uses and
-    /// reflects device removal **immediately** on cable unplug — unlike the
+    /// reflects device removal **immediately** on cable unplug -- unlike the
     /// CUPS scheduler which only updates when a job triggers a connection.
     ///
     /// We match on serial number (extracted from the CUPS `device-uri`) since
@@ -56,7 +56,7 @@ impl MacOSBackend {
     fn usb_printer_present(device_uri: &str, printer_name: &str) -> bool {
         // Only applies to USB printers.
         if !device_uri.starts_with("usb://") {
-            return true; // Network/IPP printers — don't gate on USB presence.
+            return true; // Network/IPP printers -- don't gate on USB presence.
         }
 
         // Extract serial from URI: usb://Vendor/Model?serial=XXXX
@@ -77,7 +77,7 @@ impl MacOSBackend {
             Ok(o) => o,
             Err(e) => {
                 warn!("[MacOS] ioreg failed: {}", e);
-                return true; // Fail open — don't mark as offline if ioreg errors.
+                return true; // Fail open -- don't mark as offline if ioreg errors.
             }
         };
 
@@ -89,14 +89,14 @@ impl MacOSBackend {
                 || text.contains(&format!("\"USB Serial Number\" = \"{}\"", sn));
             if !found {
                 debug!(
-                    "[MacOS] USB printer \"{}\" serial {} not found in ioreg — offline",
+                    "[MacOS] USB printer \"{}\" serial {} not found in ioreg -- offline",
                     printer_name, sn
                 );
             }
             found
         } else {
             // No serial: fall back to matching on product name extracted from URI.
-            // usb://Brother/HL-L2310D%20series → "HL-L2310D series"
+            // usb://Brother/HL-L2310D%20series -> "HL-L2310D series"
             let product_encoded = device_uri
                 .trim_start_matches("usb://")
                 .splitn(2, '/')
@@ -107,13 +107,13 @@ impl MacOSBackend {
                 .unwrap_or("");
             let product = urlencoding_decode(product_encoded);
             if product.is_empty() {
-                return true; // Can't determine product — fail open.
+                return true; // Can't determine product -- fail open.
             }
             let found = text.contains(&format!("\"USB Product Name\" = \"{}\"", product))
                 || text.contains(&format!("\"kUSBProductString\" = \"{}\"", product));
             if !found {
                 debug!(
-                    "[MacOS] USB printer \"{}\" product {:?} not found in ioreg — offline",
+                    "[MacOS] USB printer \"{}\" product {:?} not found in ioreg -- offline",
                     printer_name, product
                 );
             }
@@ -133,7 +133,7 @@ impl MacOSBackend {
                     .map(|(k, v)| (k.clone(), v.clone()))
                     .collect();
 
-                // Determine USB physical presence via IOKit (ioreg) — the
+                // Determine USB physical presence via IOKit (ioreg) -- the
                 // same source macOS Printers & Scanners uses.  CUPS scheduler
                 // state is stale until a print job triggers a connection;
                 // ioreg reflects cable-unplug immediately.
@@ -145,7 +145,7 @@ impl MacOSBackend {
                     && !Self::usb_printer_present(&device_uri, &dest.name)
                 {
                     debug!(
-                        "[MacOS] Printer \"{}\" not in ioreg USB tree — marking Stopped/offline",
+                        "[MacOS] Printer \"{}\" not in ioreg USB tree -- marking Stopped/offline",
                         dest.name
                     );
                     opts.insert("printer-state".to_string(), "5".to_string());
@@ -248,7 +248,7 @@ impl MacOSBackend {
     /// Declaring this explicitly guarantees CUPS selects the correct filter
     /// chain from the printer PPD rather than guessing from the file extension.
     /// Label/binary formats use `application/vnd.cups-raw` to bypass filters
-    /// intentionally — those streams are already in the printer's native language.
+    /// intentionally -- those streams are already in the printer's native language.
     fn cups_document_format(mime_type: &str) -> &'static str {
         match mime_type {
             "application/pdf"        => "application/pdf",

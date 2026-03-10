@@ -254,7 +254,7 @@ mod tests {
     fn matches_by_name_when_one_side_missing_uuid() {
         let a = with_uuid("HP", "uuid-abc");
         let b = bare("HP");
-        // One side has no UUID — falls back to name comparison
+        // One side has no UUID -- falls back to name comparison
         assert!(a.matches(&b));
     }
 }

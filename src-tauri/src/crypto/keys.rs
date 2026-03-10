@@ -1,4 +1,4 @@
-//! Device key pair — generation and encrypted file persistence.
+//! Device key pair -- generation and encrypted file persistence.
 //!
 //! Private keys are stored in `<app_data>/device_keys.dat`, encrypted with
 //! AES-256-GCM. The encryption key is derived from the machine ID using SHA-256,
@@ -48,17 +48,17 @@ const FILE_VERSION: u8 = 0x01;
 // Public types
 // ---------------------------------------------------------------------------
 
-/// The device's asymmetric identity — held in memory for the lifetime of the app.
+/// The device's asymmetric identity -- held in memory for the lifetime of the app.
 ///
-/// - `ed25519_signing_key`  — signs all outbound WebSocket messages.
-/// - `x25519_static_secret` — decrypts inbound encrypted payloads (Phase 4).
-/// - `*_public_key_b64`     — Base64 public keys sent to PCS on first auth.
+/// - `ed25519_signing_key`  -- signs all outbound WebSocket messages.
+/// - `x25519_static_secret` -- decrypts inbound encrypted payloads (Phase 4).
+/// - `*_public_key_b64`     -- Base64 public keys sent to PCS on first auth.
 pub struct DeviceKeyPair {
     pub ed25519_signing_key: SigningKey,
     pub x25519_static_secret: X25519StaticSecret,
-    /// Base64-encoded Ed25519 verifying (public) key — 32 bytes.
+    /// Base64-encoded Ed25519 verifying (public) key -- 32 bytes.
     pub ed25519_public_key_b64: String,
-    /// Base64-encoded X25519 public key — 32 bytes.
+    /// Base64-encoded X25519 public key -- 32 bytes.
     pub x25519_public_key_b64: String,
 }
 
@@ -71,8 +71,8 @@ pub struct DeviceKeyPair {
 ///
 /// # Arguments
 ///
-/// * `data_dir`   — the app-specific data directory (e.g. `~/Library/Application Support/com.printcloud.client`)
-/// * `machine_id` — the stable machine UUID used to derive the file encryption key
+/// * `data_dir`   -- the app-specific data directory (e.g. `~/Library/Application Support/com.printcloud.client`)
+/// * `machine_id` -- the stable machine UUID used to derive the file encryption key
 pub fn load_or_generate(data_dir: &Path, machine_id: &str) -> Result<DeviceKeyPair, String> {
     let key_file = data_dir.join(KEY_FILE_NAME);
     let file_key = derive_file_key(machine_id);
@@ -91,10 +91,10 @@ pub fn load_or_generate(data_dir: &Path, machine_id: &str) -> Result<DeviceKeyPa
         Err(e) => {
             // Missing file is expected on first run; anything else is noteworthy.
             if e.contains("not found") || e.contains("No such file") {
-                info!("[CRYPTO] No key file found — generating new pair");
+                info!("[CRYPTO] No key file found -- generating new pair");
             } else {
                 warn!(
-                    "[CRYPTO] Key file unreadable ({}): {} — generating new pair",
+                    "[CRYPTO] Key file unreadable ({}): {} -- generating new pair",
                     key_file.display(),
                     e
                 );
@@ -108,7 +108,7 @@ pub fn load_or_generate(data_dir: &Path, machine_id: &str) -> Result<DeviceKeyPa
     if let Err(e) = std::fs::create_dir_all(data_dir) {
         error!(
             "[CRYPTO] Failed to create data directory {}: {} \
-             — keys will not survive a restart",
+             -- keys will not survive a restart",
             data_dir.display(),
             e
         );
@@ -128,7 +128,7 @@ pub fn load_or_generate(data_dir: &Path, machine_id: &str) -> Result<DeviceKeyPa
         Err(e) => {
             error!(
                 "[CRYPTO] Failed to persist key pair to {}: {} \
-                 — keys will not survive a restart",
+                 -- keys will not survive a restart",
                 key_file.display(),
                 e
             );
@@ -168,7 +168,7 @@ fn key_file_path(data_dir: &Path) -> PathBuf {
 /// Derive a 256-bit AES key from the machine ID + a fixed application salt.
 ///
 /// The salt makes the key file specific to this application even if two apps
-/// share the same machine ID format. SHA-256 output is 32 bytes — exactly the
+/// share the same machine ID format. SHA-256 output is 32 bytes -- exactly the
 /// AES-256-GCM key size.
 fn derive_file_key(machine_id: &str) -> [u8; 32] {
     let mut hasher = Sha256::new();

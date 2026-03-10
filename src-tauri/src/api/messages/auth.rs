@@ -10,7 +10,7 @@ pub async fn handle_welcome(app: &AppHandle, message: serde_json::Value) -> Resu
         .get("message")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    info!("[WS ←] Server welcome: \"{}\"", server_msg);
+    info!("[WS <-] Server welcome: \"{}\"", server_msg);
 
     let state = app.state::<AppState>();
     if let Some(token) = state.get_auth_token().await {
@@ -19,7 +19,7 @@ pub async fn handle_welcome(app: &AppHandle, message: serde_json::Value) -> Resu
         let ed25519_public_key = state.device_key_pair.ed25519_public_key_b64.clone();
         let x25519_public_key = state.device_key_pair.x25519_public_key_b64.clone();
         info!(
-            "[WS →] Sending auth | deviceName=\"{}\" | machineId=\"{}\" \
+            "[WS ->] Sending auth | deviceName=\"{}\" | machineId=\"{}\" \
              | ed25519_pub={} | x25519_pub={}",
             device_name, machine_id, ed25519_public_key, x25519_public_key
         );
@@ -61,7 +61,7 @@ pub async fn handle_auth_result(
 
     if success {
         info!(
-            "[WS ←] Authentication successful | deviceId=\"{}\" | message: \"{}\"",
+            "[WS <-] Authentication successful | deviceId=\"{}\" | message: \"{}\"",
             device_id, msg
         );
         let _ = app.emit(
@@ -89,16 +89,16 @@ pub async fn handle_auth_result(
             },
         };
         if let Err(e) = state.send_signed_message(scale_msg).await {
-            warn!("[WS →] Failed to send scale_status after auth: {}", e);
+            warn!("[WS ->] Failed to send scale_status after auth: {}", e);
         } else {
             info!(
-                "[WS →] Sent scale_status after auth | connected={} streaming={}",
+                "[WS ->] Sent scale_status after auth | connected={} streaming={}",
                 scale_connected, scale_streaming
             );
         }
 
         if let Err(e) = send_printer_list(app).await {
-            warn!("[WS →] Failed to send printer_list after auth: {}", e);
+            warn!("[WS ->] Failed to send printer_list after auth: {}", e);
         }
     } else {
         let error_code = payload
@@ -107,19 +107,19 @@ pub async fn handle_auth_result(
             .unwrap_or("");
 
         if error_code == "token_expired" {
-            warn!("[WS ←] Authentication failed: token expired — attempting refresh");
+            warn!("[WS <-] Authentication failed: token expired -- attempting refresh");
             let app_clone = app.clone();
             tauri::async_runtime::spawn(async move {
                 if crate::api::token_refresh::refresh_token(&app_clone).await {
-                    // New token is stored — the server will close this connection
+                    // New token is stored -- the server will close this connection
                     // after the auth failure, which triggers the reconnect loop.
                     // The reconnect loop will re-authenticate with the new token.
-                    info!("[TOKEN-REFRESH] Token refreshed — reconnect will re-authenticate");
+                    info!("[TOKEN-REFRESH] Token refreshed -- reconnect will re-authenticate");
                 } else {
-                    // Refresh denied (user revoked) — clear token and stop reconnecting.
+                    // Refresh denied (user revoked) -- clear token and stop reconnecting.
                     let state = app_clone.state::<AppState>();
                     if state.get_auth_token().await.is_none() {
-                        warn!("[TOKEN-REFRESH] No token after refresh failure — disconnecting");
+                        warn!("[TOKEN-REFRESH] No token after refresh failure -- disconnecting");
                         if let Err(e) = state.connection.disconnect(&app_clone).await {
                             warn!("[WS] Failed to disconnect after refresh failure: {}", e);
                         }
@@ -127,7 +127,7 @@ pub async fn handle_auth_result(
                 }
             });
         } else {
-            error!("[WS ←] Authentication FAILED | error: \"{}\" | message: \"{}\"", error_code, msg);
+            error!("[WS <-] Authentication FAILED | error: \"{}\" | message: \"{}\"", error_code, msg);
             let _ = app.emit(
                 "auth-result",
                 serde_json::json!({ "success": false, "message": msg }),

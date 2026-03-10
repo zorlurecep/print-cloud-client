@@ -41,7 +41,7 @@ pub fn read_recent_logs(app: &AppHandle, max_lines: usize) -> Result<(Vec<String
         return Err(format!("No log files found in {:?}", log_dir));
     }
 
-    // Sort descending by modification time — most recent first
+    // Sort descending by modification time -- most recent first
     candidates.sort_by(|a, b| b.0.cmp(&a.0));
     let (_, path) = &candidates[0];
     let filename = path

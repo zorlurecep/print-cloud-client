@@ -104,7 +104,7 @@ pub async fn connect_with_token(
         .set_connection_status(ConnectionStatus::Authenticating)
         .await;
 
-    // Connect to WebSocket — auth is sent from handle_welcome on receipt of "welcome"
+    // Connect to WebSocket -- auth is sent from handle_welcome on receipt of "welcome"
     match state.connection.connect(&url, &app).await {
         Ok(_) => Ok("Connected with authentication".to_string()),
         Err(e) => {
@@ -163,7 +163,7 @@ pub async fn poll_for_token(
 
         attempt += 1;
         let delay_ms = (500u64 * (1u64 << attempt.min(4))).min(5_000);
-        debug!("[HTTP] Auth bridge poll #{} — waiting {}ms", attempt, delay_ms);
+        debug!("[HTTP] Auth bridge poll #{} -- waiting {}ms", attempt, delay_ms);
         tokio::time::sleep(tokio::time::Duration::from_millis(delay_ms)).await;
     }
 }

@@ -87,7 +87,7 @@ pub struct AppState {
     /// Printer monitor for detecting printer changes
     pub printer_monitor: PrinterMonitor,
 
-    /// Printer backend — single shared instance used for all printer operations
+    /// Printer backend -- single shared instance used for all printer operations
     pub printer_backend: Arc<dyn PrinterBackend>,
 
     /// Scale connection and streaming state
@@ -99,7 +99,7 @@ pub struct AppState {
     /// Token store shared with the auth bridge server (started once at app init).
     pub auth_bridge_token: AuthBridgeTokenStore,
 
-    /// Device asymmetric key pair — Ed25519 for signing, X25519 for decryption.
+    /// Device asymmetric key pair -- Ed25519 for signing, X25519 for decryption.
     /// Generated once on first run and persisted in the OS keychain.
     pub device_key_pair: Arc<DeviceKeyPair>,
 
@@ -225,7 +225,7 @@ impl AppState {
     ///
     /// To add payload encryption for a specific message type in the future,
     /// encrypt the payload inside [`crate::crypto::signing::sign_outgoing`] before
-    /// the signature is computed — no call-site changes required.
+    /// the signature is computed -- no call-site changes required.
     pub async fn send_signed_message(&self, msg: OutgoingMessage) -> Result<(), String> {
         let json =
             crate::crypto::signing::sign_outgoing(&msg, &self.device_key_pair.ed25519_signing_key);

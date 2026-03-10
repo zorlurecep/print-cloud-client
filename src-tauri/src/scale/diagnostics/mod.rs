@@ -1,1 +1,1 @@
-// Placeholder — scale diagnostics to be implemented here.
+// Placeholder -- scale diagnostics to be implemented here.
