@@ -76,7 +76,8 @@ if ($LogLevel -notmatch "^(trace|debug|info|warn|error)$") {
 
 Write-Host "Build Type: $BuildType" -ForegroundColor Green
 Write-Host "Log Level:  $LogLevel" -ForegroundColor Green
-$BundleStatus = if ($NoBundle) { 'disabled' } else { 'enabled' }
+$BundleStatus = 'disabled'
+if (-not $NoBundle) { $BundleStatus = 'enabled' }
 Write-Host "Bundling:   $BundleStatus" -ForegroundColor Green
 Write-Host ""
 
