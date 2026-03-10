@@ -573,7 +573,10 @@ impl WindowsBackend {
 
         match datatype.as_deref() {
             Some(dt) if dt.eq_ignore_ascii_case("RAW") => {
-                // Query driver name for a better error message.
+                // Query driver name for a better error message, and to distinguish
+                // genuine pass-through drivers (e.g. Zebra ZPL) from Windows virtual
+                // printers (Microsoft Print to PDF, XPS Document Writer) which also
+                // report RAW but work fine with GDI via an internal XPS shim.
                 let driver_name = unsafe {
                     let printer_name_wide: Vec<u16> = printer_id
                         .encode_utf16()
@@ -609,6 +612,18 @@ impl WindowsBackend {
                     };
                     driver_name
                 };
+
+                // Microsoft virtual printers (Print to PDF, XPS Document Writer)
+                // report RAW but work with GDI via Windows' internal XPS shim.
+                let is_ms_virtual = driver_name.to_ascii_lowercase().contains("microsoft")
+                    || printer_id.to_ascii_lowercase().contains("microsoft");
+                if is_ms_virtual {
+                    debug!(
+                        "[Windows] Driver '{}' reports RAW but is a Microsoft virtual printer -- skipping incompatibility check",
+                        driver_name
+                    );
+                    return Ok(());
+                }
 
                 let msg = if driver_name.is_empty() {
                     format!(
