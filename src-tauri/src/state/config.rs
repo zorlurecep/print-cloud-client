@@ -71,7 +71,7 @@ impl Default for AppConfig {
                 .unwrap_or(5),
             heartbeat_interval_secs: option_env!("PCC_HEARTBEAT_INTERVAL_SECS")
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(30),
+                .unwrap_or(300),
             connection_timeout_secs: option_env!("PCC_CONNECTION_TIMEOUT_SECS")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(10),

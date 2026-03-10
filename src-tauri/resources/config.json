@@ -1,6 +1,6 @@
 {
-  "auth_base_url": "https://main.ats.yoa-lab.com",
-  "ws_base_url": "https://main.pcs.yoa-lab.com",
+  "auth_base_url": "https://develop.ats.yoa-lab.com",
+  "ws_base_url": "https://develop.pcs.yoa-lab.com",
   "max_reconnect_attempts": 0,
   "reconnect_delay_secs": 5,
   "heartbeat_interval_secs": 300,
