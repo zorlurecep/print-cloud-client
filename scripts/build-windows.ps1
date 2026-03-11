@@ -150,6 +150,7 @@ Push-Location src-tauri
 $BuildArgs = @()
 if ($BuildType -eq "debug") { $BuildArgs += "--debug" }
 if ($NoBundle)              { $BuildArgs += "--no-bundle" }
+else                        { $BuildArgs += "--bundles"; $BuildArgs += "msi,nsis" }
 
 cargo tauri build @BuildArgs
 Pop-Location
