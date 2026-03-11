@@ -89,8 +89,7 @@ fn save_machine_id(path: &std::path::Path, id: &str) -> Result<(), String> {
 #[cfg(target_os = "windows")]
 fn dpapi_encrypt(data: &[u8]) -> Result<Vec<u8>, String> {
     use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
-    use windows::Win32::System::Memory::LocalFree;
-    use windows::Win32::Foundation::HLOCAL;
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
 
     let mut input = CRYPT_INTEGER_BLOB {
         cbData: data.len() as u32,
@@ -110,8 +109,7 @@ fn dpapi_encrypt(data: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(target_os = "windows")]
 fn dpapi_decrypt(data: &[u8]) -> Result<Vec<u8>, String> {
     use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
-    use windows::Win32::System::Memory::LocalFree;
-    use windows::Win32::Foundation::HLOCAL;
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
 
     let mut input = CRYPT_INTEGER_BLOB {
         cbData: data.len() as u32,
