@@ -101,7 +101,7 @@ fn dpapi_encrypt(data: &[u8]) -> Result<Vec<u8>, String> {
         CryptProtectData(&mut input, None, None, None, None, 0, &mut output)
             .map_err(|e| format!("CryptProtectData: {}", e))?;
         let result = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        LocalFree(HLOCAL(output.pbData as _));
+        LocalFree(Some(HLOCAL(output.pbData as _)));
         Ok(result)
     }
 }
@@ -121,7 +121,7 @@ fn dpapi_decrypt(data: &[u8]) -> Result<Vec<u8>, String> {
         CryptUnprotectData(&mut input, None, None, None, None, 0, &mut output)
             .map_err(|e| format!("CryptUnprotectData: {}", e))?;
         let result = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        LocalFree(HLOCAL(output.pbData as _));
+        LocalFree(Some(HLOCAL(output.pbData as _)));
         Ok(result)
     }
 }
