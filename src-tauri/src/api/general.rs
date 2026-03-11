@@ -36,6 +36,17 @@ pub fn get_app_mode() -> &'static str {
     if cfg!(debug_assertions) { "dev" } else { "release" }
 }
 
+/// Returns whether the app is currently authenticated and connected.
+/// Called by the frontend on startup to catch auto-connect that completed before
+/// the `auth-result` event listener was registered.
+#[tauri::command]
+pub async fn get_auth_status(state: tauri::State<'_, AppState>) -> Result<bool, String> {
+    Ok(matches!(
+        state.get_connection_status().await,
+        crate::state::ConnectionStatus::Connected
+    ))
+}
+
 /// Hides the main window. Called by the frontend after a successful login in release mode.
 #[tauri::command]
 pub fn hide_window(app: tauri::AppHandle) -> Result<(), String> {
