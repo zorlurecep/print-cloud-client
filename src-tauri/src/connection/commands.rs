@@ -10,24 +10,122 @@ use crate::state::{AppState, ConnectionStatus};
 
 /// Read or create the stable machine UUID from `<data_dir>/machine_id`.
 ///
-/// Extracted so both `lib.rs` startup (for key derivation) and the Tauri command
-/// layer can share the same logic without needing an `AppHandle`.
+/// On Windows the file is encrypted with DPAPI (tied to the current OS user).
+/// On other platforms it is stored as plain text — the app data directory is
+/// already protected by OS-level user account permissions.
+///
+/// Migration: if Windows finds a plain-text file from an older build it is
+/// read, re-encrypted, and written back transparently.
 pub fn read_or_create_machine_id(data_dir: &std::path::Path) -> String {
     let path = data_dir.join("machine_id");
 
-    if let Ok(existing) = std::fs::read_to_string(&path) {
-        let id = existing.trim().to_string();
-        if !id.is_empty() {
-            return id;
-        }
+    if let Some(id) = load_machine_id(&path) {
+        return id;
     }
 
     let new_id = uuid::Uuid::new_v4().to_string();
     let _ = std::fs::create_dir_all(data_dir);
-    if let Err(e) = std::fs::write(&path, &new_id) {
+    if let Err(e) = save_machine_id(&path, &new_id) {
         warn!("Failed to persist machine_id: {}", e);
     }
     new_id
+}
+
+// ---------------------------------------------------------------------------
+// Platform-specific machine_id persistence helpers
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "windows")]
+fn load_machine_id(path: &std::path::Path) -> Option<String> {
+    let data = std::fs::read(path).ok()?;
+
+    // Try DPAPI first (expected format for new/migrated files).
+    if let Ok(plain) = dpapi_decrypt(&data) {
+        if let Ok(id) = String::from_utf8(plain) {
+            let id = id.trim().to_string();
+            if !id.is_empty() {
+                return Some(id);
+            }
+        }
+    }
+
+    // Fall back to plain text (migration path from pre-DPAPI installs).
+    // Re-encrypt and overwrite so subsequent reads use DPAPI.
+    if let Ok(text) = std::str::from_utf8(&data) {
+        let id = text.trim().to_string();
+        if !id.is_empty() {
+            debug!("[MACHINE-ID] Migrating plain-text machine_id to DPAPI-encrypted format");
+            let _ = save_machine_id(path, &id);
+            return Some(id);
+        }
+    }
+
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn save_machine_id(path: &std::path::Path, id: &str) -> Result<(), String> {
+    let encrypted = dpapi_encrypt(id.as_bytes())?;
+    std::fs::write(path, encrypted).map_err(|e| format!("write machine_id: {}", e))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn load_machine_id(path: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn save_machine_id(path: &std::path::Path, id: &str) -> Result<(), String> {
+    std::fs::write(path, id).map_err(|e| format!("write machine_id: {}", e))
+}
+
+// ---------------------------------------------------------------------------
+// DPAPI wrappers (Windows only)
+// ---------------------------------------------------------------------------
+
+#[cfg(target_os = "windows")]
+fn dpapi_encrypt(data: &[u8]) -> Result<Vec<u8>, String> {
+    use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
+    use windows::Win32::System::Memory::LocalFree;
+    use windows::Win32::Foundation::HLOCAL;
+
+    let mut input = CRYPT_INTEGER_BLOB {
+        cbData: data.len() as u32,
+        pbData: data.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+
+    unsafe {
+        CryptProtectData(&mut input, None, None, None, None, 0, &mut output)
+            .map_err(|e| format!("CryptProtectData: {}", e))?;
+        let result = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        LocalFree(HLOCAL(output.pbData as _));
+        Ok(result)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn dpapi_decrypt(data: &[u8]) -> Result<Vec<u8>, String> {
+    use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
+    use windows::Win32::System::Memory::LocalFree;
+    use windows::Win32::Foundation::HLOCAL;
+
+    let mut input = CRYPT_INTEGER_BLOB {
+        cbData: data.len() as u32,
+        pbData: data.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+
+    unsafe {
+        CryptUnprotectData(&mut input, None, None, None, None, 0, &mut output)
+            .map_err(|e| format!("CryptUnprotectData: {}", e))?;
+        let result = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
+        LocalFree(HLOCAL(output.pbData as _));
+        Ok(result)
+    }
 }
 
 /// Get a stable unique machine identifier, persisted as a UUID in the app data directory.
@@ -176,6 +274,7 @@ pub async fn disconnect(
     debug!("Disconnect command received");
 
     let result = state.connection.disconnect(&app).await;
+    state.set_auth_token(None).await;
     state
         .set_connection_status(ConnectionStatus::Disconnected)
         .await;
