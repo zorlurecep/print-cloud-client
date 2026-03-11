@@ -149,6 +149,8 @@ impl AppState {
 
     /// Update the connection status.
     pub async fn set_connection_status(&self, status: ConnectionStatus) {
+        #[cfg(not(debug_assertions))]
+        crate::tray::update_tray_status(&status.to_string());
         let mut current = self.connection_status.write().await;
         *current = status;
     }
