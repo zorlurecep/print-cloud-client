@@ -112,11 +112,16 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .invoke_handler(tauri::generate_handler![
             // API commands
             api::general::greet,
             api::general::get_auth_url,
             api::general::get_app_mode,
+            api::general::get_auth_status,
             api::general::hide_window,
             // Printer commands
             api::printer::list_printers,
@@ -201,7 +206,14 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
                 })?;
 
             let ws_connection = Arc::new(WebSocketConnection::new(config.heartbeat_interval_secs));
-            app.manage(AppState::with_config(ws_connection, config, device_key_pair, pcs_verifying_key));
+            app.manage(AppState::with_config(
+                ws_connection,
+                config,
+                device_key_pair,
+                pcs_verifying_key,
+                data_dir.clone(),
+                machine_id.clone(),
+            ));
 
             // Fetch the live PCS Ed25519 public key from /.well-known/pubkey.
             // Runs in the background so it doesn't block startup; the compiled-in
@@ -276,6 +288,24 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
 
             // Start the transfer temp file cleanup task.
             api::transfer_cleanup::start_cleanup_task(app.handle().clone());
+
+            // If a token was persisted from a previous session, connect automatically
+            // without requiring the user to log in again.
+            if let Some(saved_token) = crypto::token_store::load_token(&data_dir, &machine_id) {
+                let auto_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = auto_app.state::<AppState>();
+                    let url = state.get_ws_url().await;
+                    info!("[AUTH] Saved token found -- attempting auto-connect to {}", url);
+                    state.set_auth_token(Some(saved_token)).await;
+                    state.set_connection_status(crate::state::ConnectionStatus::Connecting).await;
+                    if let Err(e) = state.connection.connect(&url, &auto_app).await {
+                        warn!("[AUTH] Auto-connect failed: {}", e);
+                        state.set_auth_token(None).await;
+                        state.set_connection_status(crate::state::ConnectionStatus::Disconnected).await;
+                    }
+                });
+            }
 
             // In release builds: set up the system tray and run in the background.
             // On macOS, switch to "accessory" activation policy so the app has no

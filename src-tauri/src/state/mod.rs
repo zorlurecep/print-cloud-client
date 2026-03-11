@@ -7,6 +7,7 @@ mod config;
 
 pub use config::AppConfig;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
 
@@ -107,6 +108,13 @@ pub struct AppState {
     /// Initialised from the compiled-in constant; updated at startup by fetching
     /// `{pcs_http_url}/.well-known/pubkey` so key rotation doesn't require a rebuild.
     pub pcs_verifying_key: RwLock<VerifyingKey>,
+
+    /// App data directory, used for persisting the auth token across restarts.
+    /// None only in tests or environments where the path cannot be resolved.
+    pub data_dir: Option<PathBuf>,
+
+    /// Stable machine UUID, used as the binding key for encrypted files.
+    pub machine_id: String,
 }
 
 impl AppState {
@@ -116,6 +124,8 @@ impl AppState {
         config: AppConfig,
         device_key_pair: DeviceKeyPair,
         pcs_verifying_key: VerifyingKey,
+        data_dir: PathBuf,
+        machine_id: String,
     ) -> Self {
         let backend = crate::printer::create_backend();
 
@@ -134,6 +144,8 @@ impl AppState {
             auth_bridge_token: Arc::new(Mutex::new(None)),
             device_key_pair: Arc::new(device_key_pair),
             pcs_verifying_key: RwLock::new(pcs_verifying_key),
+            data_dir: Some(data_dir),
+            machine_id,
         }
     }
 
@@ -149,6 +161,8 @@ impl AppState {
 
     /// Update the connection status.
     pub async fn set_connection_status(&self, status: ConnectionStatus) {
+        #[cfg(not(debug_assertions))]
+        crate::tray::update_tray_status(&status.to_string());
         let mut current = self.connection_status.write().await;
         *current = status;
     }
@@ -159,8 +173,17 @@ impl AppState {
     }
 
     /// Set the authentication token and record when it was issued.
+    /// Automatically persists to / removes `auth_token.dat` in the app data directory.
     pub async fn set_auth_token(&self, token: Option<String>) {
         let has_token = token.is_some();
+
+        if let Some(ref dir) = self.data_dir {
+            match &token {
+                Some(t) => crate::crypto::token_store::save_token(dir, &self.machine_id, t),
+                None => crate::crypto::token_store::delete_token(dir),
+            }
+        }
+
         {
             let mut current = self.auth_token.write().await;
             *current = token;

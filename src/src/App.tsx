@@ -62,6 +62,18 @@ function App() {
       });
       unlistenFns.push(unlistenAuth);
 
+      // Poll get_auth_status briefly to catch auto-connect that completed before
+      // the auth-result listener above was registered (race condition on startup).
+      for (let i = 0; i < 10; i++) {
+        await new Promise(r => setTimeout(r, 300));
+        const authenticated = await invoke<boolean>('get_auth_status');
+        if (authenticated) {
+          setIsAuthenticated(true);
+          setConnectionStatus('connected');
+          break;
+        }
+      }
+
       // print job outcomes emitted by process_print_job
       const unlistenPrintSuccess = await listen<PrintSuccessEvent>('print-success', () => {
         setPrintJobStatus('success');
