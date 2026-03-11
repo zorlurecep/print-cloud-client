@@ -11,6 +11,10 @@
   },
   "bundle": {
     "active": true,
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
     "resources": [],
     "macOS": {
       "entitlements": "entitlements.macos.plist"
