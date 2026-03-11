@@ -146,7 +146,7 @@ if [ "$BUILD_TYPE" = "debug" ]; then
 fi
 
 if [ "$NO_BUNDLE" = false ]; then
-    cargo tauri build $BUILD_ARGS
+    cargo tauri build $BUILD_ARGS --bundles dmg
 else
     cargo tauri build $BUILD_ARGS --no-bundle
 fi
