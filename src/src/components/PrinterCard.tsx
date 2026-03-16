@@ -2,13 +2,7 @@ import React, { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { PrinterInfo } from "../types";
 
-interface PrinterCardProps {
-  onPrintJobStatusChange: (status: string) => void;
-}
-
-const PrinterCard: React.FC<PrinterCardProps> = ({
-  onPrintJobStatusChange: _onPrintJobStatusChange,
-}) => {
+const PrinterCard: React.FC = () => {
   const [printers, setPrinters] = useState<PrinterInfo[]>([]);
   const [selectedPrinter, setSelectedPrinter] = useState<string>("");
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);

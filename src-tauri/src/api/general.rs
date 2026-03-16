@@ -1,16 +1,8 @@
-use chrono::Local;
 use tauri::Manager;
 use tracing::info;
 
 use crate::connection::commands::get_machine_id;
 use crate::state::AppState;
-
-#[tauri::command]
-pub fn greet(name: &str) -> String {
-    let timestamp = Local::now().format("%H:%M:%S").to_string();
-    info!("Greet command invoked with name: {}", name);
-    format!("Hello, {}! [Client -> Service at {}]", name, timestamp)
-}
 
 /// Returns the URL to open in the browser for the desktop login flow.
 ///

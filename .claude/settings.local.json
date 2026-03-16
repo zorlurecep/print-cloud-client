@@ -30,7 +30,8 @@
       "Bash(cargo test:*)",
       "Bash(sort:*)",
       "Bash(git rebase:*)",
-      "Bash(npx tauri:*)"
+      "Bash(npx tauri:*)",
+      "Bash(find:*)"
     ]
   }
 }

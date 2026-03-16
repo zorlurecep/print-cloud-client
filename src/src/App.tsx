@@ -230,7 +230,7 @@ function App() {
 
         {/* Printers — only shown once authenticated */}
         {isAuthenticated && (
-          <PrinterCard onPrintJobStatusChange={setPrintJobStatus} />
+          <PrinterCard />
         )}
 
         {/* Debug tools */}
