@@ -131,6 +131,7 @@ impl AppState {
 
         let poll_interval = std::time::Duration::from_secs(config.printer_monitor_interval_secs);
 
+
         Self {
             connection,
             connection_status: RwLock::new(ConnectionStatus::default()),

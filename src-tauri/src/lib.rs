@@ -319,6 +319,7 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
                 }
             }
 
+
             Ok(())
         })
         .on_window_event(|window, event| {

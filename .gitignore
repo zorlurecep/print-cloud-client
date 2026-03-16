@@ -15,6 +15,9 @@ node_modules/
 *.swp
 .DS_Store
 
+# Claude Code
+.claude/settings.local.json
+
 # Rust
 **/*.rs.bk
 Cargo.lock
