@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
+    "build:installer:mac": "tauri build --bundles dmg",
+    "build:installer:win": "tauri build --bundles msi,nsis",
     "tauri": "tauri",
     "run:mac": "src-tauri/target/release/print-cloud-client",
     "run:mac:debug": "src-tauri/target/debug/print-cloud-client",

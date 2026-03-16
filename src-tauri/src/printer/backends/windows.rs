@@ -515,15 +515,8 @@ impl WindowsBackend {
 }
 
 impl WindowsBackend {
-    /// Query the default data type for a printer by reading PRINTER_INFO_2W.pDatatype.
-    ///
-    /// Returns `None` on any error so the check is always advisory (fail-open).
-    ///
-    /// Common values:
-    ///   "NT EMF 1.008" -- proper GDI driver; converts GDI commands to printer language.
-    ///   "RAW"          -- generic/passthrough driver; app must send printer-ready data.
-    ///   "XPS_PASS"     -- XPS pipeline driver.
-    unsafe fn query_default_datatype(printer_id: &str) -> Option<String> {
+    /// Query the driver name for a printer.  Returns `None` on any error.
+    unsafe fn query_driver_name(printer_id: &str) -> Option<String> {
         let printer_name_wide: Vec<u16> = printer_id
             .encode_utf16()
             .chain(std::iter::once(0))
@@ -534,7 +527,6 @@ impl WindowsBackend {
             return None;
         }
 
-        // Two-call pattern: first to get required buffer size.
         let mut needed: u32 = 0;
         let _ = GetPrinterW(h_printer, 2, None, &mut needed);
         if needed == 0 {
@@ -542,103 +534,75 @@ impl WindowsBackend {
             return None;
         }
 
-        let mut buffer = vec![0u8; needed as usize];
-        if GetPrinterW(h_printer, 2, Some(&mut buffer), &mut needed).is_err() {
-            let _ = ClosePrinter(h_printer);
-            return None;
-        }
-
-        let info = (buffer.as_ptr() as *const PRINTER_INFO_2W).read();
-        let datatype = if !info.pDatatype.is_null() {
-            info.pDatatype.to_string().ok()
+        let mut buf = vec![0u8; needed as usize];
+        let name = if GetPrinterW(h_printer, 2, Some(&mut buf), &mut needed).is_ok() {
+            let info = (buf.as_ptr() as *const PRINTER_INFO_2W).read();
+            if !info.pDriverName.is_null() {
+                info.pDriverName.to_string().ok()
+            } else {
+                None
+            }
         } else {
             None
         };
 
         let _ = ClosePrinter(h_printer);
-        datatype
+        name
     }
 
     /// Check whether the printer driver is compatible with GDI rendering.
     ///
-    /// A "RAW" default data type means the driver is a passthrough; it cannot
-    /// convert GDI commands into the printer's native language.  This causes
-    /// garbled output when we render PDFs/images via StretchDIBits.
+    /// Important: `pDatatype = "RAW"` does NOT mean GDI is incompatible.  When
+    /// printing via StartDocW/StretchDIBits/EndDocW, Windows always spools EMF
+    /// internally regardless of the default data type.  The driver's rendering
+    /// DLL then converts the EMF to the printer's native language.  Vendor
+    /// drivers (Brother, HP, Canon, Epson, etc.) have proper rendering DLLs and
+    /// work fine even when they report "RAW" as the default data type.
     ///
-    /// Returns `Err(DriverIncompatible)` for confirmed RAW drivers so the error
-    /// propagates back to PCS with an actionable message.  Returns `Ok(())` for
-    /// anything else (including failures to query -- fail-open).
+    /// The only truly incompatible drivers are pure generic class drivers that
+    /// have no rendering DLL at all (e.g. "Generic / Text Only").  We detect
+    /// those by driver name, not by data type.
+    ///
+    /// Returns `Err(DriverIncompatible)` only for confirmed incompatible drivers.
+    /// Returns `Ok(())` for everything else (fail-open).
     fn check_driver_compatibility(printer_id: &str) -> Result<()> {
-        let datatype = unsafe { Self::query_default_datatype(printer_id) };
+        let driver_name = unsafe { Self::query_driver_name(printer_id) };
 
-        match datatype.as_deref() {
-            Some(dt) if dt.eq_ignore_ascii_case("RAW") => {
-                // Query driver name for a better error message.
-                let driver_name = unsafe {
-                    let printer_name_wide: Vec<u16> = printer_id
-                        .encode_utf16()
-                        .chain(std::iter::once(0))
-                        .collect();
-                    let mut h_printer = PRINTER_HANDLE::default();
-                    let driver_name = if OpenPrinterW(
-                        PCWSTR(printer_name_wide.as_ptr()),
-                        &mut h_printer,
-                        None,
-                    )
-                    .is_ok()
-                    {
-                        let mut needed: u32 = 0;
-                        let _ = GetPrinterW(h_printer, 2, None, &mut needed);
-                        let mut buf = vec![0u8; needed as usize];
-                        let name = if needed > 0
-                            && GetPrinterW(h_printer, 2, Some(&mut buf), &mut needed).is_ok()
-                        {
-                            let info = (buf.as_ptr() as *const PRINTER_INFO_2W).read();
-                            if !info.pDriverName.is_null() {
-                                info.pDriverName.to_string().unwrap_or_default()
-                            } else {
-                                String::new()
-                            }
-                        } else {
-                            String::new()
-                        };
-                        let _ = ClosePrinter(h_printer);
-                        name
-                    } else {
-                        String::new()
-                    };
-                    driver_name
-                };
+        let Some(driver) = driver_name else {
+            warn!(
+                "[Windows] Could not query driver name for '{}' -- proceeding anyway",
+                printer_id
+            );
+            return Ok(());
+        };
 
-                let msg = if driver_name.is_empty() {
-                    format!(
-                        "Printer '{}' uses a generic RAW driver (data type: RAW). \
-                         Install the native driver for this printer model to enable \
-                         correct GDI rendering.",
-                        printer_id
-                    )
-                } else {
-                    format!(
-                        "Driver '{}' for printer '{}' has data type RAW. \
-                         Generic/universal RAW drivers cannot convert GDI output to \
-                         the printer's native language. Replace it with the native \
-                         driver (e.g. the vendor-supplied model-specific driver).",
-                        driver_name, printer_id
-                    )
-                };
-                error!("[Windows] {}", msg);
-                Err(PrinterError::DriverIncompatible(msg))
-            }
-            Some(dt) => {
-                debug!("[Windows] Driver data type: {}", dt);
-                Ok(())
-            }
-            None => {
-                // Could not determine -- fail open, let the print attempt proceed.
-                warn!("[Windows] Could not query driver data type for '{}' -- proceeding anyway", printer_id);
-                Ok(())
-            }
+        debug!("[Windows] Driver '{}' for '{}'", driver, printer_id);
+
+        // Generic/null class drivers have no GDI rendering DLL and cannot
+        // translate GDI output to the printer's native language.
+        let dl = driver.to_lowercase();
+        let is_known_incompatible = dl == "generic / text only"
+            || dl == "generic text only"
+            || dl == "ms publisher imagesetter"
+            || dl == "null"
+            // "Generic" prefix without a specific PDL (PCL/PS/PDF) means a class driver
+            || (dl.starts_with("generic")
+                && !dl.contains("pcl")
+                && !dl.contains("postscript")
+                && !dl.contains("ps")
+                && !dl.contains("pdf"));
+
+        if is_known_incompatible {
+            let msg = format!(
+                "Driver '{}' for printer '{}' is a generic class driver with no GDI \
+                 rendering support. Install the native vendor driver for this printer model.",
+                driver, printer_id
+            );
+            error!("[Windows] {}", msg);
+            return Err(PrinterError::DriverIncompatible(msg));
         }
+
+        Ok(())
     }
 }
 
