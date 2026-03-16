@@ -3,10 +3,7 @@ use crate::state::AppState;
 use tauri::{AppHandle, Manager};
 use tracing::{info, warn};
 
-pub async fn handle_get_logs(
-    app: &AppHandle,
-    message: serde_json::Value,
-) -> Result<(), String> {
+pub async fn handle_get_logs(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     let max_lines = message
         .get("payload")
         .and_then(|p| p.get("max_lines"))

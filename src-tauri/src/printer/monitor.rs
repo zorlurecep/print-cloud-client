@@ -189,31 +189,41 @@ fn log_printer_diff(known: &[PrinterInfo], current: &[PrinterInfo]) {
             if old.state != p.state {
                 tracing::info!(
                     "[Monitor] Printer \"{}\" state: {:?} -> {:?}",
-                    p.name, old.state, p.state
+                    p.name,
+                    old.state,
+                    p.state
                 );
             }
             if old.is_default != p.is_default {
                 tracing::info!(
                     "[Monitor] Printer \"{}\" default: {} -> {}",
-                    p.name, old.is_default, p.is_default
+                    p.name,
+                    old.is_default,
+                    p.is_default
                 );
             }
             if old.is_accepting_jobs != p.is_accepting_jobs {
                 tracing::info!(
                     "[Monitor] Printer \"{}\" accepting_jobs: {} -> {}",
-                    p.name, old.is_accepting_jobs, p.is_accepting_jobs
+                    p.name,
+                    old.is_accepting_jobs,
+                    p.is_accepting_jobs
                 );
             }
             if old.state_message != p.state_message && !p.state_message.is_empty() {
                 tracing::info!(
                     "[Monitor] Printer \"{}\" state_message: {:?} -> {:?}",
-                    p.name, old.state_message, p.state_message
+                    p.name,
+                    old.state_message,
+                    p.state_message
                 );
             }
             if old.state_reasons != p.state_reasons {
                 tracing::info!(
                     "[Monitor] Printer \"{}\" state_reasons: {:?} -> {:?}",
-                    p.name, old.state_reasons, p.state_reasons
+                    p.name,
+                    old.state_reasons,
+                    p.state_reasons
                 );
             }
         }
@@ -355,8 +365,14 @@ mod tests {
         }
 
         impl crate::printer::traits::PrinterOperations for StubBackend {
-            fn print_file(&self, _: &str, _: &std::path::Path) -> crate::printer::errors::Result<crate::printer::types::JobId> {
-                Err(crate::printer::errors::PrinterError::NotFound("stub".into()))
+            fn print_file(
+                &self,
+                _: &str,
+                _: &std::path::Path,
+            ) -> crate::printer::errors::Result<crate::printer::types::JobId> {
+                Err(crate::printer::errors::PrinterError::NotFound(
+                    "stub".into(),
+                ))
             }
         }
 

@@ -29,7 +29,10 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 
     let quit_item = MenuItem::with_id(app, "tray-quit", "Quit", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&status_item, &open_item, &autostart_item, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[&status_item, &open_item, &autostart_item, &quit_item],
+    )?;
 
     STATUS_ITEM.set(status_item).ok();
 

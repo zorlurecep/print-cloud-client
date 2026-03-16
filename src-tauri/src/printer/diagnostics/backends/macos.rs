@@ -381,10 +381,7 @@ impl MacOSDiagnosticsCollector {
             // Delete files beyond keep_count
             for file in files.iter().skip(keep_count) {
                 if let Err(e) = fs::remove_file(file.path()) {
-                    warn!(
-                        "[Diagnostics] Failed to delete old diagnostics file: {}",
-                        e
-                    );
+                    warn!("[Diagnostics] Failed to delete old diagnostics file: {}", e);
                 }
             }
         }

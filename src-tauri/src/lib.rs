@@ -118,7 +118,6 @@ pub fn run(log_level_arg: String) -> WorkerGuard {
         ))
         .invoke_handler(tauri::generate_handler![
             // API commands
-            api::general::greet,
             api::general::get_auth_url,
             api::general::get_app_mode,
             api::general::get_auth_status,

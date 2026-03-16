@@ -1,5 +1,7 @@
 use super::protocol::{parse_report, ParseError};
-use crate::scale::types::{ScaleInfo, WeightReading, DYMO_VID, KNOWN_SCALE_PIDS, WEIGHING_USAGE_PAGE};
+use crate::scale::types::{
+    ScaleInfo, WeightReading, DYMO_VID, KNOWN_SCALE_PIDS, WEIGHING_USAGE_PAGE,
+};
 use hidapi::{DeviceInfo, HidApi, HidDevice, HidError};
 use thiserror::Error;
 use tracing::debug;
@@ -110,8 +112,7 @@ impl ScaleConnection {
                 return Err(ScaleError::NotFound);
             }
         };
-        let cpath =
-            CString::new(info.path().to_bytes()).expect("device path contains null byte");
+        let cpath = CString::new(info.path().to_bytes()).expect("device path contains null byte");
         let device = api.open_path(&cpath)?;
         Ok(Self { device })
     }

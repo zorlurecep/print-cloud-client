@@ -62,11 +62,7 @@ pub async fn scale_read(
 /// Begin streaming weight readings. Idempotent -- returns the existing stream_id
 /// if streaming is already active.
 #[tauri::command]
-pub async fn scale_stream_start(
-    interval_ms: Option<u64>,
-    state: State<'_, AppState>,
-) -> Result<String, String> {
-    let _ = interval_ms;
+pub async fn scale_stream_start(state: State<'_, AppState>) -> Result<String, String> {
     info!("scale_stream_start: called");
 
     let s = state.scale.read().await;

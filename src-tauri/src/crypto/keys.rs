@@ -82,9 +82,7 @@ pub fn load_or_generate(data_dir: &Path, machine_id: &str) -> Result<DeviceKeyPa
             info!(
                 "[CRYPTO] Device key pair loaded from {} \
                  | ed25519_pub={} x25519_pub={}",
-                KEY_FILE_NAME,
-                pair.ed25519_public_key_b64,
-                pair.x25519_public_key_b64
+                KEY_FILE_NAME, pair.ed25519_public_key_b64, pair.x25519_public_key_b64
             );
             return Ok(pair);
         }
@@ -120,9 +118,7 @@ pub fn load_or_generate(data_dir: &Path, machine_id: &str) -> Result<DeviceKeyPa
             info!(
                 "[CRYPTO] New device key pair saved to {} \
                  | ed25519_pub={} x25519_pub={}",
-                KEY_FILE_NAME,
-                pair.ed25519_public_key_b64,
-                pair.x25519_public_key_b64
+                KEY_FILE_NAME, pair.ed25519_public_key_b64, pair.x25519_public_key_b64
             );
         }
         Err(e) => {
@@ -182,8 +178,7 @@ fn generate() -> Result<DeviceKeyPair, String> {
     let ed25519_signing_key = SigningKey::generate(&mut OsRng);
     let x25519_static_secret = X25519StaticSecret::random_from_rng(OsRng);
 
-    let ed25519_public_key_b64 =
-        BASE64.encode(ed25519_signing_key.verifying_key().as_bytes());
+    let ed25519_public_key_b64 = BASE64.encode(ed25519_signing_key.verifying_key().as_bytes());
     let x25519_public_key_b64 =
         BASE64.encode(X25519PublicKey::from(&x25519_static_secret).as_bytes());
 
@@ -221,9 +216,9 @@ fn load_from_file(path: &Path, file_key: &[u8; 32]) -> Result<DeviceKeyPair, Str
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(file_key));
     let nonce = Nonce::from_slice(nonce_bytes);
 
-    let plaintext = cipher
-        .decrypt(nonce, ciphertext)
-        .map_err(|_| "AES-GCM decryption failed (wrong machine_id or corrupted file)".to_string())?;
+    let plaintext = cipher.decrypt(nonce, ciphertext).map_err(|_| {
+        "AES-GCM decryption failed (wrong machine_id or corrupted file)".to_string()
+    })?;
 
     if plaintext.len() != 64 {
         return Err(format!(
@@ -238,8 +233,7 @@ fn load_from_file(path: &Path, file_key: &[u8; 32]) -> Result<DeviceKeyPair, Str
     let ed25519_signing_key = SigningKey::from_bytes(&ed25519_bytes);
     let x25519_static_secret = X25519StaticSecret::from(x25519_bytes);
 
-    let ed25519_public_key_b64 =
-        BASE64.encode(ed25519_signing_key.verifying_key().as_bytes());
+    let ed25519_public_key_b64 = BASE64.encode(ed25519_signing_key.verifying_key().as_bytes());
     let x25519_public_key_b64 =
         BASE64.encode(X25519PublicKey::from(&x25519_static_secret).as_bytes());
 
@@ -279,6 +273,10 @@ fn save_to_file(path: &Path, file_key: &[u8; 32], pair: &DeviceKeyPair) -> Resul
 
     std::fs::write(path, &file_data).map_err(|e| format!("file write error: {}", e))?;
 
-    debug!("[CRYPTO] Key file written: {} ({} bytes)", path.display(), file_data.len());
+    debug!(
+        "[CRYPTO] Key file written: {} ({} bytes)",
+        path.display(),
+        file_data.len()
+    );
     Ok(())
 }

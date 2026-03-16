@@ -71,7 +71,10 @@ pub fn load_token(data_dir: &Path, machine_id: &str) -> Option<String> {
     }
 
     if data[0] != FILE_VERSION {
-        warn!("[TOKEN-STORE] Unsupported auth_token.dat version: 0x{:02x}", data[0]);
+        warn!(
+            "[TOKEN-STORE] Unsupported auth_token.dat version: 0x{:02x}",
+            data[0]
+        );
         return None;
     }
 

@@ -41,10 +41,7 @@ pub async fn handle_welcome(app: &AppHandle, message: serde_json::Value) -> Resu
     Ok(())
 }
 
-pub async fn handle_auth_result(
-    app: &AppHandle,
-    message: serde_json::Value,
-) -> Result<(), String> {
+pub async fn handle_auth_result(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     let payload = message.get("payload");
     let success = payload
         .and_then(|p| p.get("success"))
@@ -127,7 +124,10 @@ pub async fn handle_auth_result(
                 }
             });
         } else {
-            error!("[WS <-] Authentication FAILED | error: \"{}\" | message: \"{}\"", error_code, msg);
+            error!(
+                "[WS <-] Authentication FAILED | error: \"{}\" | message: \"{}\"",
+                error_code, msg
+            );
             let _ = app.emit(
                 "auth-result",
                 serde_json::json!({ "success": false, "message": msg }),

@@ -1,17 +1,8 @@
-use chrono::Local;
 use tauri::Manager;
 use tracing::info;
 
 use crate::connection::commands::get_machine_id;
 use crate::state::AppState;
-
-#[tauri::command]
-pub fn greet(name: &str) -> String {
-    let timestamp = Local::now().format("%H:%M:%S").to_string();
-    info!("Greet command invoked with name: {}", name);
-    format!("Hello, {}! [Client -> Service at {}]", name, timestamp)
-}
-
 
 /// Returns the URL to open in the browser for the desktop login flow.
 ///
@@ -20,7 +11,10 @@ pub fn greet(name: &str) -> String {
 /// a successful login delivers the token directly to the local auth bridge
 /// (`http://127.0.0.1:34521/auth`) -- no callback parameter needed.
 #[tauri::command]
-pub async fn get_auth_url(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<String, String> {
+pub async fn get_auth_url(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
     let auth_base = state.get_auth_url().await;
     let device_id = get_machine_id(&app);
     Ok(format!(
@@ -34,7 +28,11 @@ pub async fn get_auth_url(app: tauri::AppHandle, state: tauri::State<'_, AppStat
 /// Used by the frontend to decide which UI to render.
 #[tauri::command]
 pub fn get_app_mode() -> &'static str {
-    if cfg!(debug_assertions) { "dev" } else { "release" }
+    if cfg!(debug_assertions) {
+        "dev"
+    } else {
+        "release"
+    }
 }
 
 /// Returns whether the app is currently authenticated and connected.

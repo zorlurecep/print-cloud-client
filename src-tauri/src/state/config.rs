@@ -221,7 +221,10 @@ mod tests {
         std::fs::write(dir.path().join("config.json"), "not valid json").unwrap();
         let cfg = AppConfig::from_resource_dir(dir.path());
         // Should not panic and should return defaults
-        assert_eq!(cfg.max_reconnect_attempts, AppConfig::default().max_reconnect_attempts);
+        assert_eq!(
+            cfg.max_reconnect_attempts,
+            AppConfig::default().max_reconnect_attempts
+        );
     }
 
     #[test]
@@ -229,6 +232,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // Don't write any config.json
         let cfg = AppConfig::from_resource_dir(dir.path());
-        assert_eq!(cfg.heartbeat_interval_secs, AppConfig::default().heartbeat_interval_secs);
+        assert_eq!(
+            cfg.heartbeat_interval_secs,
+            AppConfig::default().heartbeat_interval_secs
+        );
     }
 }

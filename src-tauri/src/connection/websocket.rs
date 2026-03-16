@@ -7,8 +7,8 @@
 
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
@@ -114,7 +114,10 @@ impl Connection for WebSocketConnection {
                         // file_transfer_start must complete before binary frames are read,
                         // and binary frames must complete before file_transfer_end runs.
                         if let Ok(message_json) = serde_json::from_str::<serde_json::Value>(&text) {
-                            if let Err(e) = crate::api::messages::handle_message(&app_handle, message_json).await {
+                            if let Err(e) =
+                                crate::api::messages::handle_message(&app_handle, message_json)
+                                    .await
+                            {
                                 error!("Failed to handle message: {}", e);
                             }
                         }
@@ -124,7 +127,9 @@ impl Connection for WebSocketConnection {
                     }
                     Ok(Message::Binary(bytes)) => {
                         // Process inline to guarantee ordering with surrounding text frames.
-                        if let Err(e) = crate::api::messages::handle_binary_frame(&app_handle, bytes).await {
+                        if let Err(e) =
+                            crate::api::messages::handle_binary_frame(&app_handle, bytes).await
+                        {
                             error!("Failed to handle binary frame: {}", e);
                         }
                     }
@@ -161,7 +166,8 @@ impl Connection for WebSocketConnection {
         let heartbeat_secs = self.heartbeat_interval_secs;
         let gen_flag = self.heartbeat_generation.clone();
         tauri::async_runtime::spawn(async move {
-            let start = tokio::time::Instant::now() + tokio::time::Duration::from_secs(heartbeat_secs);
+            let start =
+                tokio::time::Instant::now() + tokio::time::Duration::from_secs(heartbeat_secs);
             let mut interval =
                 tokio::time::interval_at(start, tokio::time::Duration::from_secs(heartbeat_secs));
             loop {
@@ -297,10 +303,7 @@ fn spawn_reconnect_loop(app: AppHandle, intentional_disconnect: Arc<AtomicBool>)
             }
 
             if max_reconnect_attempts_exceeded(max_attempts, attempt) {
-                error!(
-                    "[WS] Reconnect loop: gave up after {} attempts",
-                    attempt
-                );
+                error!("[WS] Reconnect loop: gave up after {} attempts", attempt);
                 state
                     .set_connection_status(ConnectionStatus::Error(
                         "Max reconnection attempts reached".to_string(),
@@ -317,7 +320,11 @@ fn spawn_reconnect_loop(app: AppHandle, intentional_disconnect: Arc<AtomicBool>)
             warn!(
                 "[WS] Reconnect attempt {}/{} in {}s",
                 attempt,
-                if max_attempts == 0 { "∞".to_string() } else { max_attempts.to_string() },
+                if max_attempts == 0 {
+                    "∞".to_string()
+                } else {
+                    max_attempts.to_string()
+                },
                 delay_secs,
             );
 

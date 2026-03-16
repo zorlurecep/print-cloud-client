@@ -19,6 +19,8 @@ pub fn create_diagnostics_collector(output_dir: PathBuf) -> Box<dyn DiagnosticsC
 
     #[cfg(target_os = "windows")]
     {
-        Box::new(backends::windows::WindowsDiagnosticsCollector::new(output_dir))
+        Box::new(backends::windows::WindowsDiagnosticsCollector::new(
+            output_dir,
+        ))
     }
 }

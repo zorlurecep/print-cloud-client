@@ -56,7 +56,10 @@ pub async fn handle_print_url_job(
     // Defense-in-depth: only HTTPS is allowed regardless of what PCS sent.
     if !file_url.starts_with("https://") {
         error!("[URL-JOB] Rejected non-HTTPS URL | jobId={}", job_id);
-        return Err(format!("print_url_job: fileUrl must use HTTPS (got: {})", &file_url[..file_url.len().min(40)]));
+        return Err(format!(
+            "print_url_job: fileUrl must use HTTPS (got: {})",
+            &file_url[..file_url.len().min(40)]
+        ));
     }
 
     info!(
@@ -80,15 +83,27 @@ pub async fn handle_print_url_job(
 
     if !response.status().is_success() {
         let http_status = response.status();
-        error!("[URL-JOB] Non-2xx response | jobId={} status={}", job_id, http_status);
-        send_job_status(app, &job_id, "FAILED", Some(&format!("http_{}", http_status.as_u16()))).await?;
+        error!(
+            "[URL-JOB] Non-2xx response | jobId={} status={}",
+            job_id, http_status
+        );
+        send_job_status(
+            app,
+            &job_id,
+            "FAILED",
+            Some(&format!("http_{}", http_status.as_u16())),
+        )
+        .await?;
         return Err(format!("URL fetch returned HTTP {}", http_status));
     }
 
     let bytes = match response.bytes().await {
         Ok(b) => b,
         Err(e) => {
-            error!("[URL-JOB] Failed to read response body | jobId={} err={}", job_id, e);
+            error!(
+                "[URL-JOB] Failed to read response body | jobId={} err={}",
+                job_id, e
+            );
             send_job_status(app, &job_id, "FAILED", Some(&format!("read_error: {}", e))).await?;
             return Err(format!("Failed to read response body: {}", e));
         }
@@ -114,24 +129,37 @@ pub async fn handle_print_url_job(
         }
         info!("[URL-JOB] Hash verified | jobId={}", job_id);
     } else {
-        warn!("[URL-JOB] No SHA-256 provided -- skipping integrity check | jobId={}", job_id);
+        warn!(
+            "[URL-JOB] No SHA-256 provided -- skipping integrity check | jobId={}",
+            job_id
+        );
     }
 
     // Write to a temp file and hand off to the shared print pipeline.
     let ext = mime_to_ext(&mime_type);
-    let temp_path = std::env::temp_dir()
-        .join(format!("pcc_url_job_{}{}", uuid::Uuid::new_v4(), ext));
+    let temp_path =
+        std::env::temp_dir().join(format!("pcc_url_job_{}{}", uuid::Uuid::new_v4(), ext));
 
     if let Err(e) = tokio::fs::write(&temp_path, &bytes).await {
-        error!("[URL-JOB] Failed to write temp file | jobId={} err={}", job_id, e);
+        error!(
+            "[URL-JOB] Failed to write temp file | jobId={} err={}",
+            job_id, e
+        );
         send_job_status(app, &job_id, "FAILED", Some(&format!("write_error: {}", e))).await?;
         return Err(format!("Failed to write temp file: {}", e));
     }
 
-    info!("[URL-JOB] Temp file ready | jobId={} path={:?}", job_id, temp_path);
+    info!(
+        "[URL-JOB] Temp file ready | jobId={} path={:?}",
+        job_id, temp_path
+    );
 
-    let content_provider = StreamedFile { path: temp_path.clone(), mime_type: mime_type.clone() };
-    let print_result = super::printer::process_print_job(app, &printer_name, Box::new(content_provider)).await;
+    let content_provider = StreamedFile {
+        path: temp_path.clone(),
+        mime_type: mime_type.clone(),
+    };
+    let print_result =
+        super::printer::process_print_job(app, &printer_name, Box::new(content_provider)).await;
     let _ = tokio::fs::remove_file(&temp_path).await;
 
     match print_result {
@@ -163,8 +191,10 @@ async fn send_job_status(
         },
     };
     state.send_signed_message(msg).await.map_err(|e| {
-        error!("[URL-JOB] Failed to send job_status ({}) | jobId={} err={}", status, job_id, e);
+        error!(
+            "[URL-JOB] Failed to send job_status ({}) | jobId={} err={}",
+            status, job_id, e
+        );
         e
     })
 }
-

@@ -1,16 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import type { PrinterInfo } from '../types';
+import React, { useState, useEffect } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import type { PrinterInfo } from "../types";
 
-interface PrinterCardProps {
-  onPrintJobStatusChange: (status: string) => void;
-}
-
-const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange: _onPrintJobStatusChange }) => {
+const PrinterCard: React.FC = () => {
   const [printers, setPrinters] = useState<PrinterInfo[]>([]);
-  const [selectedPrinter, setSelectedPrinter] = useState<string>('');
+  const [selectedPrinter, setSelectedPrinter] = useState<string>("");
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [error, setError] = useState<string>('');
+  const [error, setError] = useState<string>("");
 
   useEffect(() => {
     loadPrinters();
@@ -18,32 +14,36 @@ const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange: _onPr
 
   const loadPrinters = async () => {
     setIsRefreshing(true);
-    setError('');
+    setError("");
     try {
-      const printerList = await invoke<PrinterInfo[]>('list_printers');
+      const printerList = await invoke<PrinterInfo[]>("list_printers");
       setPrinters(printerList);
 
       if (!selectedPrinter && printerList.length > 0) {
-        const defaultPrinter = printerList.find(p => p.is_default);
+        const defaultPrinter = printerList.find((p) => p.is_default);
         setSelectedPrinter(defaultPrinter?.name ?? printerList[0].name);
       }
     } catch (err: unknown) {
       const errorMsg = err instanceof Error ? err.message : String(err);
       setError(errorMsg);
-      console.error('Failed to load printers:', errorMsg);
+      console.error("Failed to load printers:", errorMsg);
     } finally {
       setIsRefreshing(false);
     }
   };
 
-  const selectedInfo = printers.find(p => p.name === selectedPrinter) ?? null;
+  const selectedInfo = printers.find((p) => p.name === selectedPrinter) ?? null;
 
   const stateColor = (state: string): string => {
     switch (state) {
-      case 'Idle':       return 'var(--success-color)';
-      case 'Processing': return '#fbbf24';
-      case 'Stopped':    return 'var(--error-color)';
-      default:           return 'var(--text-secondary)';
+      case "Idle":
+        return "var(--success-color)";
+      case "Processing":
+        return "#fbbf24";
+      case "Stopped":
+        return "var(--error-color)";
+      default:
+        return "var(--text-secondary)";
     }
   };
 
@@ -59,7 +59,7 @@ const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange: _onPr
             className="refresh-btn"
             title="Refresh printer list"
           >
-            {isRefreshing ? '...' : 'Refresh'}
+            {isRefreshing ? "..." : "Refresh"}
           </button>
         </div>
       </div>
@@ -73,13 +73,14 @@ const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange: _onPr
           <div className="printer-select-wrapper">
             <select
               value={selectedPrinter}
-              onChange={e => setSelectedPrinter(e.target.value)}
+              onChange={(e) => setSelectedPrinter(e.target.value)}
               className="printer-select"
               disabled={printers.length === 0}
             >
-              {printers.map(printer => (
+              {printers.map((printer) => (
                 <option key={printer.name} value={printer.name}>
-                  {printer.name}{printer.is_default ? ' (Default)' : ''}
+                  {printer.name}
+                  {printer.is_default ? " (Default)" : ""}
                 </option>
               ))}
             </select>
@@ -89,24 +90,39 @@ const PrinterCard: React.FC<PrinterCardProps> = ({ onPrintJobStatusChange: _onPr
             <div className="printer-details">
               <div className="detail-row">
                 <span className="detail-label">Model:</span>
-                <span className="detail-value">{selectedInfo.make_and_model || 'Unknown'}</span>
+                <span className="detail-value">
+                  {selectedInfo.make_and_model || "Unknown"}
+                </span>
               </div>
               <div className="detail-row">
                 <span className="detail-label">Connection:</span>
-                <span className="detail-value detail-uri" title={selectedInfo.device_uri || 'Unknown'}>
-                  {selectedInfo.device_uri ? selectedInfo.device_uri.split('://')[0] : 'Unknown'}
+                <span
+                  className="detail-value detail-uri"
+                  title={selectedInfo.device_uri || "Unknown"}
+                >
+                  {selectedInfo.device_uri
+                    ? selectedInfo.device_uri.split("://")[0]
+                    : "Unknown"}
                 </span>
               </div>
               <div className="detail-row">
                 <span className="detail-label">Status:</span>
-                <span className="detail-value" style={{ color: stateColor(selectedInfo.state) }}>
+                <span
+                  className="detail-value"
+                  style={{ color: stateColor(selectedInfo.state) }}
+                >
                   {selectedInfo.state}
                 </span>
               </div>
               {!selectedInfo.is_accepting_jobs && (
                 <div className="detail-row">
                   <span className="detail-label">Jobs:</span>
-                  <span className="detail-value" style={{ color: 'var(--error-color)' }}>Not accepting</span>
+                  <span
+                    className="detail-value"
+                    style={{ color: "var(--error-color)" }}
+                  >
+                    Not accepting
+                  </span>
                 </div>
               )}
             </div>

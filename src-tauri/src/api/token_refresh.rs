@@ -59,7 +59,10 @@ pub async fn refresh_token(app: &AppHandle) -> bool {
         machine_id, timestamp_ms
     );
 
-    let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build() {
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    {
         Ok(c) => c,
         Err(e) => {
             error!("[TOKEN-REFRESH] Failed to build HTTP client: {}", e);
@@ -80,32 +83,35 @@ pub async fn refresh_token(app: &AppHandle) -> bool {
         .await;
 
     match response {
-        Ok(resp) if resp.status().is_success() => {
-            match resp.json::<serde_json::Value>().await {
-                Ok(body) => {
-                    if let Some(new_token) = body.get("token").and_then(|t| t.as_str()) {
-                        state.set_auth_token(Some(new_token.to_string())).await;
-                        info!("[TOKEN-REFRESH] Token refreshed successfully");
-                        true
-                    } else {
-                        error!("[TOKEN-REFRESH] Refresh response missing 'token' field");
-                        handle_refresh_failure(app).await;
-                        false
-                    }
-                }
-                Err(e) => {
-                    error!("[TOKEN-REFRESH] Failed to parse refresh response: {}", e);
+        Ok(resp) if resp.status().is_success() => match resp.json::<serde_json::Value>().await {
+            Ok(body) => {
+                if let Some(new_token) = body.get("token").and_then(|t| t.as_str()) {
+                    state.set_auth_token(Some(new_token.to_string())).await;
+                    info!("[TOKEN-REFRESH] Token refreshed successfully");
+                    true
+                } else {
+                    error!("[TOKEN-REFRESH] Refresh response missing 'token' field");
                     handle_refresh_failure(app).await;
                     false
                 }
             }
-        }
+            Err(e) => {
+                error!("[TOKEN-REFRESH] Failed to parse refresh response: {}", e);
+                handle_refresh_failure(app).await;
+                false
+            }
+        },
         Ok(resp) => {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
-            warn!("[TOKEN-REFRESH] Refresh denied | status={} body={}", status, body);
+            warn!(
+                "[TOKEN-REFRESH] Refresh denied | status={} body={}",
+                status, body
+            );
             // 401/403 means the user is no longer authorized -- clear token and prompt re-login
-            if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            if status == reqwest::StatusCode::UNAUTHORIZED
+                || status == reqwest::StatusCode::FORBIDDEN
+            {
                 handle_refresh_failure(app).await;
             }
             false
@@ -123,8 +129,14 @@ async fn handle_refresh_failure(app: &AppHandle) {
     let state = app.state::<AppState>();
     state.set_auth_token(None).await;
     warn!("[TOKEN-REFRESH] Token refresh failed -- clearing token, prompting re-login");
-    let _ = app.emit("auth-required", "Token expired and could not be refreshed. Please log in again.");
+    let _ = app.emit(
+        "auth-required",
+        "Token expired and could not be refreshed. Please log in again.",
+    );
     if let Err(e) = state.connection.disconnect(app).await {
-        warn!("[TOKEN-REFRESH] Failed to disconnect after refresh failure: {}", e);
+        warn!(
+            "[TOKEN-REFRESH] Failed to disconnect after refresh failure: {}",
+            e
+        );
     }
 }
