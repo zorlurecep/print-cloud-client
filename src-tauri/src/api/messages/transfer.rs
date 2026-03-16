@@ -22,8 +22,10 @@ pub async fn handle_binary_frame(app: &AppHandle, bytes: Vec<u8>) -> Result<(), 
         // Decrypt the frame if the transfer is encrypted, otherwise use raw bytes.
         let data = if let Some(ref mut dec) = transfer.decryptor {
             dec.decrypt_chunk(&bytes).map_err(|e| {
-                error!("[TRANSFER] Chunk decryption failed | transferId={} chunk={} err={}",
-                    transfer.transfer_id, dec.chunk_index, e);
+                error!(
+                    "[TRANSFER] Chunk decryption failed | transferId={} chunk={} err={}",
+                    transfer.transfer_id, dec.chunk_index, e
+                );
                 e
             })?
         } else {

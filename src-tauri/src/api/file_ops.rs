@@ -87,10 +87,7 @@ impl ContentProvider for Base64DataUrl {
             .decode(base64_content)
             .map_err(|e| format!("Failed to decode base64 content: {}", e))?;
 
-        debug!(
-            "[DATA] PDF decoded | {:.1} KB",
-            bytes.len() as f64 / 1024.0
-        );
+        debug!("[DATA] PDF decoded | {:.1} KB", bytes.len() as f64 / 1024.0);
 
         Ok(bytes)
     }

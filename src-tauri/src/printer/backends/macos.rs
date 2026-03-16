@@ -60,15 +60,10 @@ impl MacOSBackend {
         }
 
         // Extract serial from URI: usb://Vendor/Model?serial=XXXX
-        let serial = device_uri
-            .split('?')
-            .nth(1)
-            .and_then(|qs| {
-                qs.split('&').find_map(|kv| {
-                    kv.strip_prefix("serial=")
-                        .map(|s| urlencoding_decode(s))
-                })
-            });
+        let serial = device_uri.split('?').nth(1).and_then(|qs| {
+            qs.split('&')
+                .find_map(|kv| kv.strip_prefix("serial=").map(|s| urlencoding_decode(s)))
+        });
 
         let output = match std::process::Command::new("ioreg")
             .args(["-p", "IOUSB", "-l"])
@@ -125,47 +120,36 @@ impl MacOSBackend {
         trace!("[MacOS] Listing local printers via CUPS");
         let mut printers: Vec<PrinterInfo> = Vec::new();
 
-        let mut enumerate_cb =
-            |_: u32, dest: &Destination, printers: &mut Vec<PrinterInfo>| {
-                let mut opts: HashMap<String, String> = dest
-                    .options
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
+        let mut enumerate_cb = |_: u32, dest: &Destination, printers: &mut Vec<PrinterInfo>| {
+            let mut opts: HashMap<String, String> = dest
+                .options
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
 
-                // Determine USB physical presence via IOKit (ioreg) -- the
-                // same source macOS Printers & Scanners uses.  CUPS scheduler
-                // state is stale until a print job triggers a connection;
-                // ioreg reflects cable-unplug immediately.
-                let device_uri = opts
-                    .get("device-uri")
-                    .cloned()
-                    .unwrap_or_default();
-                if !device_uri.is_empty()
-                    && !Self::usb_printer_present(&device_uri, &dest.name)
-                {
-                    debug!(
-                        "[MacOS] Printer \"{}\" not in ioreg USB tree -- marking Stopped/offline",
-                        dest.name
-                    );
-                    opts.insert("printer-state".to_string(), "5".to_string());
-                    opts.insert(
-                        "printer-is-accepting-jobs".to_string(),
-                        "false".to_string(),
-                    );
-                    // Prepend offline reason without discarding any existing reasons.
-                    let existing = opts
-                        .remove("printer-state-reasons")
-                        .unwrap_or_default();
-                    let reasons = if existing.is_empty() || existing == "none" {
-                        "offline".to_string()
-                    } else {
-                        format!("offline,{}", existing)
-                    };
-                    opts.insert("printer-state-reasons".to_string(), reasons);
-                }
+            // Determine USB physical presence via IOKit (ioreg) -- the
+            // same source macOS Printers & Scanners uses.  CUPS scheduler
+            // state is stale until a print job triggers a connection;
+            // ioreg reflects cable-unplug immediately.
+            let device_uri = opts.get("device-uri").cloned().unwrap_or_default();
+            if !device_uri.is_empty() && !Self::usb_printer_present(&device_uri, &dest.name) {
+                debug!(
+                    "[MacOS] Printer \"{}\" not in ioreg USB tree -- marking Stopped/offline",
+                    dest.name
+                );
+                opts.insert("printer-state".to_string(), "5".to_string());
+                opts.insert("printer-is-accepting-jobs".to_string(), "false".to_string());
+                // Prepend offline reason without discarding any existing reasons.
+                let existing = opts.remove("printer-state-reasons").unwrap_or_default();
+                let reasons = if existing.is_empty() || existing == "none" {
+                    "offline".to_string()
+                } else {
+                    format!("offline,{}", existing)
+                };
+                opts.insert("printer-state-reasons".to_string(), reasons);
+            }
 
-                trace!(
+            trace!(
                     "[MacOS] Found printer: {} (default: {}, state: {:?}, accepting: {:?}, reasons: {:?})",
                     dest.name,
                     dest.is_default,
@@ -173,14 +157,14 @@ impl MacOSBackend {
                     opts.get("printer-is-accepting-jobs"),
                     opts.get("printer-state-reasons"),
                 );
-                if tracing::enabled!(tracing::Level::TRACE) {
-                    for (k, v) in &opts {
-                        trace!("[MacOS]   option: {} = {}", k, v);
-                    }
+            if tracing::enabled!(tracing::Level::TRACE) {
+                for (k, v) in &opts {
+                    trace!("[MacOS]   option: {} = {}", k, v);
                 }
-                printers.push(PrinterInfo::new(dest.name.clone(), dest.is_default, opts));
-                true
-            };
+            }
+            printers.push(PrinterInfo::new(dest.name.clone(), dest.is_default, opts));
+            true
+        };
 
         enum_destinations(
             cups_ptype_e_CUPS_PRINTER_LOCAL,
@@ -251,15 +235,15 @@ impl MacOSBackend {
     /// intentionally -- those streams are already in the printer's native language.
     fn cups_document_format(mime_type: &str) -> &'static str {
         match mime_type {
-            "application/pdf"        => "application/pdf",
+            "application/pdf" => "application/pdf",
             "application/postscript" => "application/postscript",
-            "image/png"              => "image/png",
-            "image/jpeg"             => "image/jpeg",
+            "image/png" => "image/png",
+            "image/jpeg" => "image/jpeg",
             // ZPL/EPL/label: printer-ready, must bypass CUPS filter chain.
-            "application/zpl"
-            | "application/octet-stream"
-            | "text/plain"           => "application/vnd.cups-raw",
-            _                        => "application/octet-stream",
+            "application/zpl" | "application/octet-stream" | "text/plain" => {
+                "application/vnd.cups-raw"
+            }
+            _ => "application/octet-stream",
         }
     }
 }
@@ -304,7 +288,10 @@ impl PrinterOperations for MacOSBackend {
             .map_err(|_| PrinterError::InvalidConfig("Invalid job title".into()))?;
 
         let doc_format = Self::cups_document_format(mime_type);
-        debug!("[MacOS] Sending to CUPS: title=\"{}\" document-format={}", title, doc_format);
+        debug!(
+            "[MacOS] Sending to CUPS: title=\"{}\" document-format={}",
+            title, doc_format
+        );
 
         // Build CUPS options with an explicit document-format declaration.
         // This forces CUPS to select the correct PPD filter chain rather than
@@ -348,7 +335,10 @@ impl PrinterOperations for MacOSBackend {
                 return Err(PrinterError::PrintFailed(error_msg));
             }
 
-            info!("[MacOS] Print job accepted | jobId={} documentFormat={}", job_id, doc_format);
+            info!(
+                "[MacOS] Print job accepted | jobId={} documentFormat={}",
+                job_id, doc_format
+            );
             Ok(JobId::new(job_id.to_string()))
         }
     }

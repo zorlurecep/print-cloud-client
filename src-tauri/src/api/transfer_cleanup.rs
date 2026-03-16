@@ -14,7 +14,10 @@ use crate::state::AppState;
 /// `retention`.  Returns the number of files removed.
 pub async fn run_cleanup(retention: Duration) -> usize {
     let temp_dir = std::env::temp_dir();
-    debug!("[TRANSFER_CLEANUP] Scanning {:?} for pcc_transfer_* files older than {:?}", temp_dir, retention);
+    debug!(
+        "[TRANSFER_CLEANUP] Scanning {:?} for pcc_transfer_* files older than {:?}",
+        temp_dir, retention
+    );
     let cutoff = SystemTime::now()
         .checked_sub(retention)
         .unwrap_or(SystemTime::UNIX_EPOCH);
@@ -22,7 +25,10 @@ pub async fn run_cleanup(retention: Duration) -> usize {
     let entries = match std::fs::read_dir(&temp_dir) {
         Ok(e) => e,
         Err(e) => {
-            warn!("[TRANSFER_CLEANUP] Could not read temp dir {:?}: {}", temp_dir, e);
+            warn!(
+                "[TRANSFER_CLEANUP] Could not read temp dir {:?}: {}",
+                temp_dir, e
+            );
             return 0;
         }
     };
@@ -53,7 +59,10 @@ pub async fn run_cleanup(retention: Duration) -> usize {
     }
 
     if removed > 0 {
-        info!("[TRANSFER_CLEANUP] Removed {} stale transfer temp file(s)", removed);
+        info!(
+            "[TRANSFER_CLEANUP] Removed {} stale transfer temp file(s)",
+            removed
+        );
     }
 
     removed
@@ -66,7 +75,10 @@ pub fn start_cleanup_task(app: AppHandle) {
         let (retention_hours, interval_minutes) = {
             let state = app.state::<AppState>();
             let cfg = state.config.read().await;
-            (cfg.transfer_retention_hours, cfg.transfer_cleanup_interval_minutes)
+            (
+                cfg.transfer_retention_hours,
+                cfg.transfer_cleanup_interval_minutes,
+            )
         };
 
         let retention = Duration::from_secs(retention_hours * 3600);
@@ -74,7 +86,9 @@ pub fn start_cleanup_task(app: AppHandle) {
 
         info!(
             "[TRANSFER_CLEANUP] Started | tempDir={:?} retentionHours={} intervalMinutes={}",
-            std::env::temp_dir(), retention_hours, interval_minutes
+            std::env::temp_dir(),
+            retention_hours,
+            interval_minutes
         );
 
         // Startup pass

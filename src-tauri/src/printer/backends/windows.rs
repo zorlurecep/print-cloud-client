@@ -123,27 +123,53 @@ impl WindowsBackend {
                 // This gives consumers the same vocabulary on both platforms.
                 let mut state_reasons: Vec<String> = Vec::new();
                 let s = info.Status;
-                if (s & PRINTER_STATUS_PAPER_JAM)         != 0 { state_reasons.push("media-jam".into()); }
-                if (s & PRINTER_STATUS_PAPER_OUT)         != 0 { state_reasons.push("media-empty".into()); }
-                if (s & PRINTER_STATUS_MANUAL_FEED)       != 0 { state_reasons.push("media-needed".into()); }
-                if (s & PRINTER_STATUS_PAPER_PROBLEM)     != 0 { state_reasons.push("media-problem".into()); }
-                if (s & PRINTER_STATUS_OUTPUT_BIN_FULL)   != 0 { state_reasons.push("output-full".into()); }
-                if (s & PRINTER_STATUS_TONER_LOW)         != 0 { state_reasons.push("toner-low".into()); }
-                if (s & PRINTER_STATUS_NO_TONER)          != 0 { state_reasons.push("toner-empty".into()); }
-                if (s & PRINTER_STATUS_DOOR_OPEN)         != 0 { state_reasons.push("door-open".into()); }
-                if (s & PRINTER_STATUS_OFFLINE)           != 0 { state_reasons.push("offline".into()); }
-                if (s & PRINTER_STATUS_OUT_OF_MEMORY)     != 0 { state_reasons.push("spool-area-full".into()); }
-                if (s & PRINTER_STATUS_USER_INTERVENTION) != 0 { state_reasons.push("user-intervention-required".into()); }
-                if (s & PRINTER_STATUS_PAUSED)            != 0 { state_reasons.push("paused".into()); }
+                if (s & PRINTER_STATUS_PAPER_JAM) != 0 {
+                    state_reasons.push("media-jam".into());
+                }
+                if (s & PRINTER_STATUS_PAPER_OUT) != 0 {
+                    state_reasons.push("media-empty".into());
+                }
+                if (s & PRINTER_STATUS_MANUAL_FEED) != 0 {
+                    state_reasons.push("media-needed".into());
+                }
+                if (s & PRINTER_STATUS_PAPER_PROBLEM) != 0 {
+                    state_reasons.push("media-problem".into());
+                }
+                if (s & PRINTER_STATUS_OUTPUT_BIN_FULL) != 0 {
+                    state_reasons.push("output-full".into());
+                }
+                if (s & PRINTER_STATUS_TONER_LOW) != 0 {
+                    state_reasons.push("toner-low".into());
+                }
+                if (s & PRINTER_STATUS_NO_TONER) != 0 {
+                    state_reasons.push("toner-empty".into());
+                }
+                if (s & PRINTER_STATUS_DOOR_OPEN) != 0 {
+                    state_reasons.push("door-open".into());
+                }
+                if (s & PRINTER_STATUS_OFFLINE) != 0 {
+                    state_reasons.push("offline".into());
+                }
+                if (s & PRINTER_STATUS_OUT_OF_MEMORY) != 0 {
+                    state_reasons.push("spool-area-full".into());
+                }
+                if (s & PRINTER_STATUS_USER_INTERVENTION) != 0 {
+                    state_reasons.push("user-intervention-required".into());
+                }
+                if (s & PRINTER_STATUS_PAUSED) != 0 {
+                    state_reasons.push("paused".into());
+                }
 
-                let state = if (s & (PRINTER_STATUS_PAUSED
-                    | PRINTER_STATUS_OFFLINE
-                    | PRINTER_STATUS_ERROR
-                    | PRINTER_STATUS_PAPER_JAM
-                    | PRINTER_STATUS_PAPER_OUT
-                    | PRINTER_STATUS_NO_TONER
-                    | PRINTER_STATUS_DOOR_OPEN
-                    | PRINTER_STATUS_USER_INTERVENTION)) != 0
+                let state = if (s
+                    & (PRINTER_STATUS_PAUSED
+                        | PRINTER_STATUS_OFFLINE
+                        | PRINTER_STATUS_ERROR
+                        | PRINTER_STATUS_PAPER_JAM
+                        | PRINTER_STATUS_PAPER_OUT
+                        | PRINTER_STATUS_NO_TONER
+                        | PRINTER_STATUS_DOOR_OPEN
+                        | PRINTER_STATUS_USER_INTERVENTION))
+                    != 0
                 {
                     PrinterState::Stopped
                 } else if (s & (PRINTER_STATUS_PRINTING | PRINTER_STATUS_BUSY)) != 0 {
@@ -154,10 +180,10 @@ impl WindowsBackend {
 
                 let state_message = if state_reasons.is_empty() {
                     match state {
-                        PrinterState::Idle       => "Ready".to_string(),
+                        PrinterState::Idle => "Ready".to_string(),
                         PrinterState::Processing => "Processing".to_string(),
-                        PrinterState::Stopped    => "Stopped".to_string(),
-                        PrinterState::Unknown    => String::new(),
+                        PrinterState::Stopped => "Stopped".to_string(),
+                        PrinterState::Unknown => String::new(),
                     }
                 } else {
                     state_reasons.join(", ")
@@ -363,8 +389,7 @@ impl WindowsBackend {
         let page_count = document.pages().len();
         info!("[Windows] PDF loaded: {} pages", page_count);
 
-        let (h_printer, h_dc, width, height) =
-            unsafe { Self::open_printer_dc(printer_id)? };
+        let (h_printer, h_dc, width, height) = unsafe { Self::open_printer_dc(printer_id)? };
 
         let doc_name = file_path
             .file_name()
@@ -459,11 +484,15 @@ impl WindowsBackend {
 
         // Scale the image to fit the printable area while preserving aspect ratio.
         let (img_w, img_h) = (img.width(), img.height());
-        let scale = (page_width as f64 / img_w as f64)
-            .min(page_height as f64 / img_h as f64);
+        let scale = (page_width as f64 / img_w as f64).min(page_height as f64 / img_h as f64);
         let scaled_w = (img_w as f64 * scale).round() as u32;
         let scaled_h = (img_h as f64 * scale).round() as u32;
-        let scaled = image::imageops::resize(&img, scaled_w, scaled_h, image::imageops::FilterType::Lanczos3);
+        let scaled = image::imageops::resize(
+            &img,
+            scaled_w,
+            scaled_h,
+            image::imageops::FilterType::Lanczos3,
+        );
         let pixels = scaled.into_raw(); // Vec<u8> RGBA
 
         let mut success = true;

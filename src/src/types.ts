@@ -3,7 +3,7 @@
 
 // --- Printers ---
 
-export type PrinterState = 'Idle' | 'Processing' | 'Stopped' | 'Unknown';
+export type PrinterState = "Idle" | "Processing" | "Stopped" | "Unknown";
 
 export interface PrinterInfo {
   name: string;
@@ -23,13 +23,13 @@ export interface PrinterInfo {
 // --- Scale ---
 
 export type ScaleStatus =
-  | 'stable'
-  | 'in_motion'
-  | 'zero'
-  | 'fault'
-  | 'under_zero'
-  | 'over_limit'
-  | 'unknown';
+  | "stable"
+  | "in_motion"
+  | "zero"
+  | "fault"
+  | "under_zero"
+  | "over_limit"
+  | "unknown";
 
 export interface ScaleReading {
   weight: number;
@@ -51,13 +51,13 @@ export interface ScaleConnectionState {
 export type WsStatusPayload = string;
 
 export type ConnectionStatus =
-  | 'connected'
-  | 'disconnected'
-  | 'connecting'
-  | 'authenticating'
-  | 'reconnecting'
-  | 'failed'
-  | 'error';
+  | "connected"
+  | "disconnected"
+  | "connecting"
+  | "authenticating"
+  | "reconnecting"
+  | "failed"
+  | "error";
 
 export interface AuthResult {
   success: boolean;

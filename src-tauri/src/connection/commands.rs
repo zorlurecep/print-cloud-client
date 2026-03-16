@@ -88,14 +88,17 @@ fn save_machine_id(path: &std::path::Path, id: &str) -> Result<(), String> {
 
 #[cfg(target_os = "windows")]
 fn dpapi_encrypt(data: &[u8]) -> Result<Vec<u8>, String> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
-    use windows::Win32::Foundation::{HLOCAL, LocalFree};
 
     let mut input = CRYPT_INTEGER_BLOB {
         cbData: data.len() as u32,
         pbData: data.as_ptr() as *mut u8,
     };
-    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let mut output = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
 
     unsafe {
         CryptProtectData(&mut input, None, None, None, None, 0, &mut output)
@@ -108,14 +111,17 @@ fn dpapi_encrypt(data: &[u8]) -> Result<Vec<u8>, String> {
 
 #[cfg(target_os = "windows")]
 fn dpapi_decrypt(data: &[u8]) -> Result<Vec<u8>, String> {
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
-    use windows::Win32::Foundation::{HLOCAL, LocalFree};
 
     let mut input = CRYPT_INTEGER_BLOB {
         cbData: data.len() as u32,
         pbData: data.as_ptr() as *mut u8,
     };
-    let mut output = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    let mut output = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
 
     unsafe {
         CryptUnprotectData(&mut input, None, None, None, None, 0, &mut output)
@@ -259,7 +265,10 @@ pub async fn poll_for_token(
 
         attempt += 1;
         let delay_ms = (500u64 * (1u64 << attempt.min(4))).min(5_000);
-        debug!("[HTTP] Auth bridge poll #{} -- waiting {}ms", attempt, delay_ms);
+        debug!(
+            "[HTTP] Auth bridge poll #{} -- waiting {}ms",
+            attempt, delay_ms
+        );
         tokio::time::sleep(tokio::time::Duration::from_millis(delay_ms)).await;
     }
 }

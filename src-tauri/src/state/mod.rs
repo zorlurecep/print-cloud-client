@@ -190,10 +190,12 @@ impl AppState {
         }
         let mut issued = self.token_issued_at.write().await;
         *issued = if has_token {
-            Some(std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0))
+            Some(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0),
+            )
         } else {
             None
         };

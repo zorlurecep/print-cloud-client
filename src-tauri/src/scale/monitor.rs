@@ -1,9 +1,9 @@
-use crate::protocol::{ScaleConnectionState, ScaleReading, ScaleReadError};
+use crate::protocol::{ScaleConnectionState, ScaleReadError, ScaleReading};
 use crate::scale::backends::dymo::{ScaleConnection, ScaleError};
 use crate::scale::types::{ScaleState, ScaleStatus, WeightReading, WeightUnit};
 use hidapi::HidApi;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 use tauri::{Emitter, Manager};
@@ -171,7 +171,9 @@ pub fn start_monitor(
                                 },
                             };
                             if let Err(e) = state.send_signed_message(msg).await {
-                                warn!("Scale monitor: failed to send scale_status disconnected: {e}");
+                                warn!(
+                                    "Scale monitor: failed to send scale_status disconnected: {e}"
+                                );
                             } else {
                                 info!("Scale monitor: sent scale_status connected=false to cloud");
                             }

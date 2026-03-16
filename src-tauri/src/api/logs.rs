@@ -15,7 +15,10 @@ pub fn get_log_dir(_app: &AppHandle) -> PathBuf {
 /// Read the most recent log file and return up to `max_lines` trailing lines.
 ///
 /// Returns `(lines, filename)` on success.
-pub fn read_recent_logs(app: &AppHandle, max_lines: usize) -> Result<(Vec<String>, String), String> {
+pub fn read_recent_logs(
+    app: &AppHandle,
+    max_lines: usize,
+) -> Result<(Vec<String>, String), String> {
     let log_dir = get_log_dir(app);
 
     // Find the most recently modified log file matching our naming pattern

@@ -5,11 +5,16 @@ use tauri::State;
 
 #[tauri::command]
 pub async fn list_printers(state: State<'_, AppState>) -> Result<Vec<PrinterInfo>, String> {
-    state.printer_backend.list_printers().map_err(|e| e.to_string())
+    state
+        .printer_backend
+        .list_printers()
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn get_default_printer(state: State<'_, AppState>) -> Result<Option<PrinterInfo>, String> {
+pub async fn get_default_printer(
+    state: State<'_, AppState>,
+) -> Result<Option<PrinterInfo>, String> {
     state
         .printer_backend
         .list_printers()
@@ -59,16 +64,12 @@ fn generate_test_pdf() -> Vec<u8> {
     );
 
     offsets.push(pdf.len());
-    pdf.extend_from_slice(
-        format!("4 0 obj\n<</Length {}>>\nstream\n", content.len()).as_bytes(),
-    );
+    pdf.extend_from_slice(format!("4 0 obj\n<</Length {}>>\nstream\n", content.len()).as_bytes());
     pdf.extend_from_slice(content);
     pdf.extend_from_slice(b"endstream\nendobj\n");
 
     offsets.push(pdf.len());
-    pdf.extend_from_slice(
-        b"5 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\nendobj\n",
-    );
+    pdf.extend_from_slice(b"5 0 obj\n<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>\nendobj\n");
 
     let xref_offset = pdf.len();
     pdf.extend_from_slice(b"xref\n0 6\n");
@@ -109,8 +110,7 @@ fn spool_bytes(
 
     let ext = mime_to_ext(mime_type);
     let temp_path = std::env::temp_dir().join(format!("pcc_print_{}{}", uuid::Uuid::new_v4(), ext));
-    std::fs::write(&temp_path, bytes)
-        .map_err(|e| format!("Failed to write temp file: {}", e))?;
+    std::fs::write(&temp_path, bytes).map_err(|e| format!("Failed to write temp file: {}", e))?;
 
     let result = state
         .printer_backend
@@ -126,7 +126,12 @@ pub async fn test_print(
     printer_name: String,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    spool_bytes(&printer_name, &generate_test_pdf(), "application/pdf", &state)
+    spool_bytes(
+        &printer_name,
+        &generate_test_pdf(),
+        "application/pdf",
+        &state,
+    )
 }
 
 #[tauri::command]
@@ -160,7 +165,9 @@ pub struct DiagnosticsResponse {
 }
 
 #[tauri::command]
-pub async fn collect_printer_diagnostics(app: tauri::AppHandle) -> Result<DiagnosticsResponse, String> {
+pub async fn collect_printer_diagnostics(
+    app: tauri::AppHandle,
+) -> Result<DiagnosticsResponse, String> {
     use crate::printer::create_diagnostics_collector;
     use tauri::Manager;
 
@@ -192,5 +199,8 @@ pub async fn get_diagnostics_directory(app: tauri::AppHandle) -> Result<String, 
         .join("diagnostics");
 
     let collector = create_diagnostics_collector(diagnostics_dir);
-    Ok(collector.diagnostics_output_dir().to_string_lossy().to_string())
+    Ok(collector
+        .diagnostics_output_dir()
+        .to_string_lossy()
+        .to_string())
 }

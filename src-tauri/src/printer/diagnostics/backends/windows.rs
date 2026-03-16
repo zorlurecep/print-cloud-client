@@ -87,14 +87,7 @@ impl WindowsDiagnosticsCollector {
             let flags = PRINTER_ENUM_LOCAL;
 
             // First call to get buffer size
-            let _ = EnumPrintersW(
-                flags,
-                PCWSTR::null(),
-                2,
-                None,
-                &mut needed,
-                &mut returned,
-            );
+            let _ = EnumPrintersW(flags, PCWSTR::null(), 2, None, &mut needed, &mut returned);
 
             if needed == 0 {
                 return Ok(Vec::new());
@@ -140,10 +133,7 @@ impl WindowsDiagnosticsCollector {
         &self,
         printer_name: &str,
     ) -> Result<PrinterDiagnostics, String> {
-        debug!(
-            "[Diagnostics] Collecting diagnostics for: {}",
-            printer_name
-        );
+        debug!("[Diagnostics] Collecting diagnostics for: {}", printer_name);
 
         let basic = self.collect_basic_info(printer_name)?;
         let connection = self.parse_connection_info(printer_name)?;
@@ -262,8 +252,7 @@ impl WindowsDiagnosticsCollector {
                 String::new()
             };
 
-            let (protocol, is_network, is_local, host, port) =
-                Self::parse_port_name(&device_uri);
+            let (protocol, is_network, is_local, host, port) = Self::parse_port_name(&device_uri);
 
             let connection = ConnectionInfo {
                 device_uri,
@@ -313,13 +302,7 @@ impl WindowsDiagnosticsCollector {
             (protocol.to_string(), true, false, None, None)
         } else if port_upper.starts_with("LPT") || port_upper.starts_with("COM") {
             // Local parallel or serial port
-            (
-                port_name.to_string(),
-                false,
-                true,
-                None,
-                None,
-            )
+            (port_name.to_string(), false, true, None, None)
         } else if port_upper.starts_with("USB") {
             // USB printer
             ("USB".to_string(), false, true, None, None)
@@ -412,7 +395,10 @@ impl WindowsDiagnosticsCollector {
             // Create a device context to query capabilities
             let h_dc = CreateDCW(None, PCWSTR(printer_name_wide.as_ptr()), None, None);
             if h_dc.is_invalid() {
-                warn!("[Diagnostics] Failed to create DC for printer: {}", printer_name);
+                warn!(
+                    "[Diagnostics] Failed to create DC for printer: {}",
+                    printer_name
+                );
                 return Ok(capabilities);
             }
 
@@ -432,7 +418,9 @@ impl WindowsDiagnosticsCollector {
             let x_res = GetDeviceCaps(Some(h_dc), LOGPIXELSX);
             let y_res = GetDeviceCaps(Some(h_dc), LOGPIXELSY);
             if x_res > 0 && y_res > 0 {
-                capabilities.resolutions.push(format!("{}x{}dpi", x_res, y_res));
+                capabilities
+                    .resolutions
+                    .push(format!("{}x{}dpi", x_res, y_res));
             }
 
             // Get paper size info
@@ -441,9 +429,11 @@ impl WindowsDiagnosticsCollector {
             if width > 0 && height > 0 {
                 // Try to identify common paper sizes based on dimensions
                 let aspect_ratio = width as f32 / height as f32;
-                if (aspect_ratio - 0.77).abs() < 0.05 {  // ~8.5/11
+                if (aspect_ratio - 0.77).abs() < 0.05 {
+                    // ~8.5/11
                     capabilities.paper_sizes.push("Letter".to_string());
-                } else if (aspect_ratio - 0.71).abs() < 0.05 {  // A4
+                } else if (aspect_ratio - 0.71).abs() < 0.05 {
+                    // A4
                     capabilities.paper_sizes.push("A4".to_string());
                 } else {
                     capabilities.paper_sizes.push("Custom".to_string());
@@ -476,7 +466,10 @@ impl WindowsDiagnosticsCollector {
 
             if let Ok(printer_info) = Self::get_printer_info_2(h_printer) {
                 config.insert("status".to_string(), printer_info.Status.to_string());
-                config.insert("attributes".to_string(), printer_info.Attributes.to_string());
+                config.insert(
+                    "attributes".to_string(),
+                    printer_info.Attributes.to_string(),
+                );
                 config.insert("priority".to_string(), printer_info.Priority.to_string());
                 config.insert(
                     "default_priority".to_string(),
@@ -557,10 +550,7 @@ impl WindowsDiagnosticsCollector {
             // Delete files beyond keep_count
             for file in files.iter().skip(keep_count) {
                 if let Err(e) = fs::remove_file(file.path()) {
-                    warn!(
-                        "[Diagnostics] Failed to delete old diagnostics file: {}",
-                        e
-                    );
+                    warn!("[Diagnostics] Failed to delete old diagnostics file: {}", e);
                 }
             }
         }

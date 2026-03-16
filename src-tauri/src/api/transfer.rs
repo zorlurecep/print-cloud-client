@@ -2,9 +2,9 @@
 //!
 //! Holds the in-progress binary transfer received from PCS via WebSocket binary frames.
 
+use sha2::Sha256;
 use std::path::PathBuf;
 use std::sync::Arc;
-use sha2::Sha256;
 use tokio::sync::Notify;
 
 use crate::crypto::encryption::TransferDecryptor;

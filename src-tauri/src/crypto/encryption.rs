@@ -69,9 +69,15 @@ pub struct TransferDecryptor {
 
 impl TransferDecryptor {
     /// Perform ECDH + HKDF once to derive the AES-256 key for this transfer.
-    pub fn new(header: &EncryptionHeader, static_secret: &X25519StaticSecret) -> Result<Self, String> {
+    pub fn new(
+        header: &EncryptionHeader,
+        static_secret: &X25519StaticSecret,
+    ) -> Result<Self, String> {
         if header.alg != "x25519-aesgcm" {
-            return Err(format!("[CRYPTO] Unknown encryption algorithm: {}", header.alg));
+            return Err(format!(
+                "[CRYPTO] Unknown encryption algorithm: {}",
+                header.alg
+            ));
         }
 
         // Decode ephemeral public key
@@ -109,7 +115,10 @@ impl TransferDecryptor {
     /// the chunk counter. Returns the plaintext bytes.
     pub fn decrypt_chunk(&mut self, frame: &[u8]) -> Result<Vec<u8>, String> {
         if frame.len() < 16 {
-            return Err(format!("[CRYPTO] Frame too short to contain GCM tag: {} bytes", frame.len()));
+            return Err(format!(
+                "[CRYPTO] Frame too short to contain GCM tag: {} bytes",
+                frame.len()
+            ));
         }
 
         // Build 12-byte nonce: baseNonce (4) || chunkIndex (8 big-endian)
@@ -118,12 +127,12 @@ impl TransferDecryptor {
         nonce_bytes[4..].copy_from_slice(&self.chunk_index.to_be_bytes());
         let nonce = Nonce::from_slice(&nonce_bytes);
 
-        let plaintext = self.cipher
-            .decrypt(nonce, frame)
-            .map_err(|_| format!(
+        let plaintext = self.cipher.decrypt(nonce, frame).map_err(|_| {
+            format!(
                 "[CRYPTO] AES-256-GCM decryption failed for chunk {} -- data corrupt or wrong key",
                 self.chunk_index
-            ))?;
+            )
+        })?;
 
         self.chunk_index += 1;
         Ok(plaintext)

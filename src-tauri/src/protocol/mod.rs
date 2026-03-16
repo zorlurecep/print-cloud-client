@@ -128,19 +128,13 @@ pub struct DiagnosticsResponse {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum OutgoingMessage {
     /// Authentication handshake sent after the server's `welcome`.
-    Auth {
-        payload: AuthPayload,
-    },
+    Auth { payload: AuthPayload },
 
     /// Full printer list pushed to the cloud.
-    PrinterList {
-        payload: PrinterListPayload,
-    },
+    PrinterList { payload: PrinterListPayload },
 
     /// Current scale connection / streaming state.
-    ScaleStatus {
-        payload: ScaleConnectionState,
-    },
+    ScaleStatus { payload: ScaleConnectionState },
 
     /// A single weight reading (one-shot or stream frame).
     ScaleReading {
@@ -161,24 +155,16 @@ pub enum OutgoingMessage {
     },
 
     /// Acknowledgement for a completed binary file transfer.
-    FileTransferAck {
-        payload: FileTransferAck,
-    },
+    FileTransferAck { payload: FileTransferAck },
 
     /// Response to a `get_logs` request.
-    LogsResponse {
-        payload: LogsResponse,
-    },
+    LogsResponse { payload: LogsResponse },
 
     /// Response to a `get_diagnostics` request.
-    DiagnosticsResponse {
-        payload: DiagnosticsResponse,
-    },
+    DiagnosticsResponse { payload: DiagnosticsResponse },
 
     /// Job status update -- sent after URL-based print jobs.
-    JobStatus {
-        payload: JobStatusPayload,
-    },
+    JobStatus { payload: JobStatusPayload },
 
     /// Keepalive sent every 300 s.
     Heartbeat,

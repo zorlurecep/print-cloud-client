@@ -21,7 +21,10 @@ pub async fn send_printer_list(app: &AppHandle) -> Result<(), String> {
         payload: PrinterListPayload { printers },
     };
     state.send_signed_message(msg).await?;
-    info!("[WS ->] Sent printer_list | {} printers: {:?}", count, names);
+    info!(
+        "[WS ->] Sent printer_list | {} printers: {:?}",
+        count, names
+    );
     Ok(())
 }
 
@@ -35,10 +38,7 @@ pub async fn handle_force_get_printers(app: &AppHandle) -> Result<(), String> {
     send_printer_list(app).await
 }
 
-pub async fn handle_print_job(
-    app: &AppHandle,
-    message: serde_json::Value,
-) -> Result<(), String> {
+pub async fn handle_print_job(app: &AppHandle, message: serde_json::Value) -> Result<(), String> {
     let printer_location = message
         .get("payload")
         .and_then(|p| p.get("target"))
@@ -75,18 +75,10 @@ pub async fn handle_print_job(
 /// content.
 fn validate_file_format(data: &[u8], mime_type: &str) -> Result<(), PrinterError> {
     let ok = match mime_type {
-        "application/pdf" => {
-            data.starts_with(b"%PDF") || data.starts_with(b"%!")
-        }
-        "application/postscript" => {
-            data.starts_with(b"%!") || data.starts_with(b"%PDF")
-        }
-        "image/png" => {
-            data.starts_with(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n'])
-        }
-        "image/jpeg" => {
-            data.starts_with(&[0xFF, 0xD8, 0xFF])
-        }
+        "application/pdf" => data.starts_with(b"%PDF") || data.starts_with(b"%!"),
+        "application/postscript" => data.starts_with(b"%!") || data.starts_with(b"%PDF"),
+        "image/png" => data.starts_with(&[0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n']),
+        "image/jpeg" => data.starts_with(&[0xFF, 0xD8, 0xFF]),
         "application/zpl" | "text/plain" => {
             // ZPL streams start with ^XA (case-insensitive) but may also be
             // prefixed with whitespace or BOM.  We don't hard-fail on ZPL
@@ -136,7 +128,10 @@ pub async fn process_print_job(
 
     // Phase 3: verify magic bytes before touching the printer.
     if let Err(e) = validate_file_format(&file_bytes, &mime_type) {
-        error!("[PRINT] Pre-flight failed | printer=\"{}\" | {}", printer_id, e);
+        error!(
+            "[PRINT] Pre-flight failed | printer=\"{}\" | {}",
+            printer_id, e
+        );
         let error_msg = e.to_string();
         let _ = app.emit(
             "print-error",

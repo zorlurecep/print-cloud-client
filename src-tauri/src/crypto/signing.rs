@@ -133,8 +133,7 @@ fn canonical_json(value: &serde_json::Value) -> String {
 /// encrypt the payload here before passing it to [`sign_message`].
 pub fn sign_outgoing(msg: &OutgoingMessage, signing_key: &SigningKey) -> String {
     // Serialise to a generic Value so we can split type from payload.
-    let mut value =
-        serde_json::to_value(msg).expect("OutgoingMessage serialisation is infallible");
+    let mut value = serde_json::to_value(msg).expect("OutgoingMessage serialisation is infallible");
 
     let msg_type = value
         .get("type")
@@ -151,13 +150,14 @@ pub fn sign_outgoing(msg: &OutgoingMessage, signing_key: &SigningKey) -> String 
     // Collect any extra envelope-level fields beyond "type" and "payload"
     // (e.g. request_id, stream_id on ScaleReading).  These are not signed but
     // are passed through so PCS can read them for correlation.
-    let extras: Vec<(String, serde_json::Value)> = if let serde_json::Value::Object(ref mut map) = value {
-        map.remove("type");
-        map.remove("payload");
-        map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
-    } else {
-        vec![]
-    };
+    let extras: Vec<(String, serde_json::Value)> =
+        if let serde_json::Value::Object(ref mut map) = value {
+            map.remove("type");
+            map.remove("payload");
+            map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        } else {
+            vec![]
+        };
 
     let signed = sign_message(&msg_type, payload, signing_key);
 
@@ -166,8 +166,8 @@ pub fn sign_outgoing(msg: &OutgoingMessage, signing_key: &SigningKey) -> String 
     }
 
     // Merge extra fields into the signed envelope JSON.
-    let mut envelope = serde_json::to_value(&signed)
-        .expect("SignedMessage serialisation is infallible");
+    let mut envelope =
+        serde_json::to_value(&signed).expect("SignedMessage serialisation is infallible");
     if let serde_json::Value::Object(ref mut map) = envelope {
         for (k, v) in extras {
             map.insert(k, v);
@@ -204,7 +204,9 @@ pub fn sign_message(
 
     trace!(
         "[CRYPTO] Message signed | type=\"{}\" id={} ts={}",
-        msg_type, id, timestamp
+        msg_type,
+        id,
+        timestamp
     );
 
     SignedMessage {
@@ -263,7 +265,10 @@ pub fn decode_verifying_key(b64: &str) -> Result<VerifyingKey, String> {
 /// - Presence of a `sig` field with `v=1, alg="ed25519"`.
 /// - ±30 second timestamp window (replay protection).
 /// - Valid Ed25519 signature against `verifying_key` (from `AppState.pcs_verifying_key`).
-pub fn verify_incoming(raw_json: &serde_json::Value, verifying_key: &VerifyingKey) -> Result<(), String> {
+pub fn verify_incoming(
+    raw_json: &serde_json::Value,
+    verifying_key: &VerifyingKey,
+) -> Result<(), String> {
     let sig_obj = match raw_json.get("sig") {
         Some(s) => s,
         None => {
@@ -302,7 +307,10 @@ pub fn verify_incoming(raw_json: &serde_json::Value, verifying_key: &VerifyingKe
     }
 
     // Reconstruct signing input.
-    let payload = raw_json.get("payload").cloned().unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
+    let payload = raw_json
+        .get("payload")
+        .cloned()
+        .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
     let payload_json = serde_json::to_string(&payload).unwrap_or_default();
     let payload_hash = BASE64.encode(Sha256::digest(payload_json.as_bytes()));
     let signing_input = format!("{}|{}|{}|{}", id, msg_type, timestamp_raw, payload_hash);
@@ -322,7 +330,8 @@ pub fn verify_incoming(raw_json: &serde_json::Value, verifying_key: &VerifyingKe
 
     trace!(
         "[CRYPTO] Incoming PCS message verified | type=\"{}\" id={}",
-        msg_type, id
+        msg_type,
+        id
     );
     Ok(())
 }

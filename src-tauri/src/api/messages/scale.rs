@@ -145,8 +145,7 @@ pub async fn handle_scale_stream_start(
                 request_id: None,
                 stream_id: Some(sid.clone()),
             };
-            let signed =
-                crate::crypto::signing::sign_outgoing(&msg, &key_pair.ed25519_signing_key);
+            let signed = crate::crypto::signing::sign_outgoing(&msg, &key_pair.ed25519_signing_key);
             if let Err(e) = connection.send_message(signed).await {
                 warn!(
                     "[WS ->] scale_reading forward failed (stream_id={}): {}",
